@@ -6,7 +6,7 @@ use crate::error::CoreError;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// Full gateway configuration (spec: "Configuration & placement").
+/// Full gateway configuration.
 #[derive(Debug, Clone, Deserialize)]
 pub struct GatewayConfig {
     /// Agent-facing API listen address (TLS).
@@ -19,9 +19,9 @@ pub struct GatewayConfig {
     pub redis_addr: String,
     /// Unix socket of the signer.
     pub signer_socket: PathBuf,
-    /// L3 writes the gateway may execute (empty accepted — finalized at provisioning).
+    /// User blacklist at family level — refused directly, never approved.
     #[serde(default)]
-    pub write_list: Vec<String>,
+    pub blacklist: Vec<String>,
     /// Authorization matrix + registered public keys, one entry per agent.
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
@@ -65,7 +65,7 @@ signer_socket = "/run/agentgate/signer.sock"
         let cfg = GatewayConfig::from_toml(MINIMAL).expect("minimal config must parse");
         assert_eq!(cfg.listen, "127.0.0.1:8443");
         assert_eq!(cfg.redis_addr, "127.0.0.1:6379");
-        assert!(cfg.write_list.is_empty());
+        assert!(cfg.blacklist.is_empty());
         assert!(
             cfg.agents.is_empty(),
             "empty authorization matrix is accepted"
@@ -76,7 +76,7 @@ signer_socket = "/run/agentgate/signer.sock"
     fn parses_full_config_with_matrix() {
         let toml = format!(
             r#"{MINIMAL}
-write_list = ["docker restart", "systemctl restart"]
+blacklist = ["shutdown", "reboot", "kill"]
 
 [[agents]]
 name = "opencode"
@@ -86,7 +86,7 @@ allowed_families = ["docker restart"]
 "#
         );
         let cfg = GatewayConfig::from_toml(&toml).expect("full config must parse");
-        assert_eq!(cfg.write_list, ["docker restart", "systemctl restart"]);
+        assert_eq!(cfg.blacklist, ["shutdown", "reboot", "kill"]);
         assert_eq!(cfg.agents.len(), 1);
         assert_eq!(cfg.agents[0].name, "opencode");
         assert_eq!(cfg.agents[0].allowed_hosts, ["node1", "node2"]);

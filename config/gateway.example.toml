@@ -1,4 +1,4 @@
-# AgentGate gateway configuration — example (ticket 01).
+# AgentGate gateway configuration — example.
 # Copy to the deployment path and adjust addresses; nothing is hardcoded in the binary.
 
 listen = "127.0.0.1:8443"
@@ -7,8 +7,8 @@ postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
-# L3 writes the gateway may execute (finalized at provisioning — ticket 03).
-write_list = ["docker restart", "systemctl restart"]
+# User blacklist, family level: refused directly, never approved.
+blacklist = ["shutdown", "reboot", "kill"]
 
 # Authorization matrix, one [[agents]] entry per agent (empty accepted).
 # Revocation = remove the entry and restart.
