@@ -2,14 +2,14 @@
 //! Postgres, OpenBao or SSH.
 
 use crate::error::CoreError;
+use crate::grant::matches;
 use crate::model::{
     Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter, SignatureRequest,
     SshCreds,
 };
 use crate::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
 use async_trait::async_trait;
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Fake `CredsProvider`: returns a fixed throwaway cert with a 10-min TTL.
@@ -32,21 +32,80 @@ impl CredsProvider for FakeCredsProvider {
     }
 }
 
-/// Fake `GrantStore`: grants held in memory with a wall-clock deadline.
+/// Clock seam: expiry tests inject a controllable clock instead of sleeping.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
+
+/// Wall-clock default — the real Redis adapter uses native TTL, not this.
 #[derive(Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+/// Manually advanced clock: deterministic expiry, zero real sleeps.
+pub struct FakeClock {
+    epoch: Instant,
+    offset: Mutex<Duration>,
+}
+
+impl Default for FakeClock {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            offset: Mutex::new(Duration::ZERO),
+        }
+    }
+}
+
+impl FakeClock {
+    /// Move time forward — grants past their deadline expire immediately.
+    pub fn advance(&self, by: Duration) {
+        *self.offset.lock().unwrap() += by;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Instant {
+        self.epoch + *self.offset.lock().unwrap()
+    }
+}
+
+/// Fake `GrantStore`: grants held in memory, expiry judged by an injected clock.
 pub struct FakeGrantStore {
-    inner: Mutex<HashMap<(String, String, String), Instant>>,
+    inner: Mutex<Vec<(Grant, Instant)>>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Default for FakeGrantStore {
+    fn default() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+}
+
+impl FakeGrantStore {
+    /// Store whose expiry follows an injected clock.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            inner: Mutex::new(Vec::new()),
+            clock,
+        }
+    }
 }
 
 #[async_trait]
 impl GrantStore for FakeGrantStore {
     async fn put(&self, grant: &Grant, ttl: Duration) -> Result<(), CoreError> {
-        let key = (
-            grant.agent.clone(),
-            grant.family.clone(),
-            grant.target_host.clone(),
-        );
-        self.inner.lock().unwrap().insert(key, Instant::now() + ttl);
+        let mut inner = self.inner.lock().unwrap();
+        // Last write wins on the same scope, mirroring Redis SET semantics.
+        inner.retain(|(stored, _)| {
+            !matches(stored, &grant.agent, &grant.family, &grant.target_host)
+        });
+        inner.push((grant.clone(), self.clock.now() + ttl));
         Ok(())
     }
 
@@ -56,16 +115,14 @@ impl GrantStore for FakeGrantStore {
         family: &str,
         target_host: &str,
     ) -> Result<Option<Duration>, CoreError> {
-        let key = (
-            agent.to_string(),
-            family.to_string(),
-            target_host.to_string(),
-        );
-        let guard = self.inner.lock().unwrap();
-        match guard.get(&key) {
-            Some(deadline) => Ok(deadline.checked_duration_since(Instant::now())),
-            None => Ok(None),
-        }
+        let inner = self.inner.lock().unwrap();
+        let now = self.clock.now();
+        Ok(inner
+            .iter()
+            .find(|(stored, _)| matches(stored, agent, family, target_host))
+            .and_then(|(_, deadline)| deadline.checked_duration_since(now))
+            // Zero remaining is expired — Redis drops the key at its deadline.
+            .filter(|remaining| !remaining.is_zero()))
     }
 }
 
