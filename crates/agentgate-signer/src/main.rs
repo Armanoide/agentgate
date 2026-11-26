@@ -1,7 +1,7 @@
-//! `agentgate-signer` — stub (ticket 01). The real enforcement point (local
-//! Unix socket, Redis grant check, Ed25519 signing) arrives in ticket 12.
+//! `agentgate-signer` — stub. The real enforcement point (local Unix socket,
+//! grant re-check, Ed25519 signing) is not implemented yet.
 
 fn main() {
-    eprintln!("agentgate-signer: not implemented yet (ticket 12)");
+    eprintln!("agentgate-signer: not implemented yet");
     std::process::exit(2);
 }

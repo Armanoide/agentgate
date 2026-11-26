@@ -6,7 +6,7 @@ use crate::error::CoreError;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// Full gateway configuration (spec: "Configuration & placement").
+/// Full gateway configuration.
 #[derive(Debug, Clone, Deserialize)]
 pub struct GatewayConfig {
     /// Agent-facing API listen address (TLS).

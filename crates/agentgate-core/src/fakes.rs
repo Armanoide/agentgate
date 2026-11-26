@@ -1,5 +1,5 @@
-//! In-memory fakes for every port — used by the tests of later tickets so
-//! pure logic runs without Redis, Postgres, OpenBao or SSH (ADR 0010).
+//! In-memory fakes for every port, so pure logic runs without Redis,
+//! Postgres, OpenBao or SSH.
 
 use crate::error::CoreError;
 use crate::model::{

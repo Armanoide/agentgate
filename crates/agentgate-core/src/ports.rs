@@ -1,5 +1,5 @@
-//! The five ports (I/O boundaries, ADR 0010). Adapters live in the binary
-//! crates; tests of later tickets run against the fakes in `crate::fakes`.
+//! The five ports (I/O boundaries). Adapters live in the binary crates;
+//! tests run against the in-memory fakes in `crate::fakes`.
 
 use crate::error::CoreError;
 use crate::model::{

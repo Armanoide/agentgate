@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 
-/// Classification level of a command (see GLOSSARY "Command levels").
+/// Classification level of a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Level {
     /// Safe consultation command — executed automatically, no approval.
@@ -15,7 +15,7 @@ pub enum Level {
     L3,
 }
 
-/// Semantic return codes of the agent ↔ gateway contract (spec "Transport").
+/// Semantic return codes of the agent ↔ gateway contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitCode {
     /// `0` — ok.
@@ -59,7 +59,7 @@ pub struct SshCreds {
     pub certificate_pem: Option<String>,
 }
 
-/// A time-boxed approval scope (agent, family, host) — see GLOSSARY "Grant".
+/// A time-boxed approval scope (agent, family, host).
 /// The TTL is set at `put` time and reported remaining by `check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
@@ -109,7 +109,7 @@ pub enum DecisionOutcome {
 }
 
 /// One row of the command journal (schema `commands`; hash columns are
-/// applied by the LogStore adapter — tickets 05/09).
+/// applied by the LogStore adapter).
 #[derive(Debug, Clone)]
 pub struct CommandRecord {
     pub ts: SystemTime,

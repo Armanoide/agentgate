@@ -1,7 +1,8 @@
-//! `agentgate-gateway` — daemon stub (ticket 01): loads the versioned TOML
-//! config and initializes logging. The full flow arrives in tickets 07+.
+//! `agentgate-gateway` — daemon stub: loads the versioned TOML config and
+//! initializes logging.
 
 use agentgate_core::config::GatewayConfig;
+use anyhow::Context;
 use std::{env, fs, process::ExitCode};
 
 fn main() -> anyhow::Result<ExitCode> {
@@ -22,13 +23,14 @@ fn main() -> anyhow::Result<ExitCode> {
         postgres = %config.postgres_addr,
         redis = %config.redis_addr,
         agents = config.agents.len(),
-        "gateway initialized (stub — tickets 07+)"
+        "gateway initialized (stub)"
     );
     Ok(ExitCode::SUCCESS)
 }
 
 fn load_config(path: &str) -> anyhow::Result<GatewayConfig> {
-    Ok(GatewayConfig::from_toml(&fs::read_to_string(path)?)?)
+    let text = fs::read_to_string(path).with_context(|| format!("config file {path}"))?;
+    Ok(GatewayConfig::from_toml(&text)?)
 }
 
 #[cfg(test)]

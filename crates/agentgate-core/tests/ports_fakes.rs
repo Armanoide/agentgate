@@ -1,4 +1,4 @@
-//! One test per port trait, run against its in-memory fake (ticket 01 baseline).
+//! One test per port trait, run against its in-memory fake.
 
 use agentgate_core::fakes::{
     FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient, FakeTargetExecutor,

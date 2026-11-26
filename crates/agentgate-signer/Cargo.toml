@@ -3,4 +3,4 @@ name = "agentgate-signer"
 version.workspace = true
 edition.workspace = true
 
-# No dependencies yet — the stub is std-only (ticket 12 adds core + redis + ed25519).
+# No dependencies yet — the stub is std-only.

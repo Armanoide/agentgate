@@ -1,9 +1,9 @@
-//! Shared-contract invariants (ticket 01): the semantic exit codes the agent
-//! sees, and config parsing failures surfacing as `CoreError::Config`.
+//! Shared-contract invariants: the semantic exit codes the agent sees, the
+//! wire strings of the log enums, and config parsing failures.
 
 use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
-use agentgate_core::model::ExitCode;
+use agentgate_core::model::{CommandStatus, DecisionOutcome, ExitCode};
 
 #[test]
 fn exit_codes_carry_their_semantic_numbers() {
@@ -52,6 +52,36 @@ fn malformed_toml_is_rejected_as_config_error() {
         assert!(
             matches!(err, CoreError::Config(_)),
             "case {name}: expected CoreError::Config, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn log_enum_wire_strings_are_pinned() {
+    // These strings land in Postgres; renaming a variant must not silently
+    // change the stored value.
+    let status = [
+        (CommandStatus::Executed, "executed"),
+        (CommandStatus::Denied, "denied"),
+        (CommandStatus::Pending, "pending"),
+        (CommandStatus::OutOfAllowlist, "out_of_allowlist"),
+    ];
+    for (value, wire) in status {
+        assert_eq!(
+            serde_json::to_string(&value).unwrap(),
+            format!("\"{wire}\"")
+        );
+    }
+    let outcome = [
+        (DecisionOutcome::Approved, "approved"),
+        (DecisionOutcome::Denied, "denied"),
+        (DecisionOutcome::AutoGrant, "auto_grant"),
+        (DecisionOutcome::Expired, "expired"),
+    ];
+    for (value, wire) in outcome {
+        assert_eq!(
+            serde_json::to_string(&value).unwrap(),
+            format!("\"{wire}\"")
         );
     }
 }
