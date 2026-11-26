@@ -1,0 +1,64 @@
+//! The five ports (I/O boundaries, ADR 0010). Adapters live in the binary
+//! crates; tests of later tickets run against the fakes in `crate::fakes`.
+
+use crate::error::CoreError;
+use crate::model::{
+    Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter, SignatureRequest,
+    SshCreds,
+};
+use async_trait::async_trait;
+use std::time::Duration;
+
+/// Port: SSH credential retrieval (OpenBao / local / Bitwarden / Infisical).
+#[async_trait]
+pub trait CredsProvider: Send + Sync {
+    /// Obtain SSH creds for (target, user) and their remaining TTL.
+    async fn get_ssh_creds(
+        &self,
+        target_host: &str,
+        user: &str,
+    ) -> Result<(SshCreds, Duration), CoreError>;
+}
+
+/// Port: grant storage (Redis adapter, native TTL).
+#[async_trait]
+pub trait GrantStore: Send + Sync {
+    /// Store a grant for (agent, family, host) with the given TTL.
+    async fn put(&self, grant: &Grant, ttl: Duration) -> Result<(), CoreError>;
+
+    /// Remaining TTL of a valid grant, `None` if absent or expired.
+    async fn check(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<Duration>, CoreError>;
+}
+
+/// Port: journal storage (Postgres 16 adapter, hash chain).
+#[async_trait]
+pub trait LogStore: Send + Sync {
+    /// Append one command row.
+    async fn append_command(&self, record: &CommandRecord) -> Result<(), CoreError>;
+
+    /// Append one decision row.
+    async fn append_decision(&self, record: &DecisionRecord) -> Result<(), CoreError>;
+
+    /// Search command rows by filter.
+    async fn search(&self, filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError>;
+}
+
+/// Port: Unix-socket client to `agentgate-signer`. The gateway holds no
+/// approval key — it can only ask.
+#[async_trait]
+pub trait SignerClient: Send + Sync {
+    /// Ask the signer to sign a request; refused without a valid grant.
+    async fn sign(&self, request: &SignatureRequest) -> Result<Vec<u8>, CoreError>;
+}
+
+/// Port: SSH execution on the target as user `agent`.
+#[async_trait]
+pub trait TargetExecutor: Send + Sync {
+    /// Execute the command on the target with the given throwaway creds.
+    async fn execute(&self, command: &Command, creds: &SshCreds) -> Result<ExecOutput, CoreError>;
+}

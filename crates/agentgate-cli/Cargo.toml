@@ -1,0 +1,6 @@
+[package]
+name = "agentgate-cli"
+version.workspace = true
+edition.workspace = true
+
+# No dependencies yet — the stub is std-only (tickets 07/15 add core + HTTP client).

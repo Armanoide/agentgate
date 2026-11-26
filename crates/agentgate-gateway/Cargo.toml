@@ -1,0 +1,10 @@
+[package]
+name = "agentgate-gateway"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentgate-core = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

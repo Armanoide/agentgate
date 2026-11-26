@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/agentgate-core",
+    "crates/agentgate-gateway",
+    "crates/agentgate-signer",
+    "crates/agentgate-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+agentgate-core = { path = "crates/agentgate-core" }
+anyhow = "1"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = "0.3"
