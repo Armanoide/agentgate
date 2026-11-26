@@ -11,7 +11,7 @@ pub enum Level {
     L1,
     /// Sensitive command — requires approval.
     L2,
-    /// Write/destructive command — requires approval **and** a write-list entry.
+    /// Write/destructive command — requires approval.
     L3,
 }
 
@@ -20,7 +20,7 @@ pub enum Level {
 pub enum ExitCode {
     /// `0` — ok.
     Ok = 0,
-    /// `6` — refused (policy / out of write list / denied).
+    /// `6` — refused (forbidden pattern, blacklisted, or not authorized).
     Refused = 6,
     /// `7` — approval required (request created, pending).
     ApprovalRequired = 7,

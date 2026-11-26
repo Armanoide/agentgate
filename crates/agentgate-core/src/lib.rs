@@ -4,5 +4,7 @@
 pub mod config;
 pub mod error;
 pub mod fakes;
+pub mod forbidden;
 pub mod model;
+pub mod policy;
 pub mod ports;
