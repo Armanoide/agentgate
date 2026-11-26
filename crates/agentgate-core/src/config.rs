@@ -19,12 +19,53 @@ pub struct GatewayConfig {
     pub redis_addr: String,
     /// Unix socket of the signer.
     pub signer_socket: PathBuf,
+    /// CredsProvider backend choice — one line of config.
+    #[serde(default)]
+    pub creds_provider: CredsProviderKind,
+    /// Validity requested for throwaway SSH certs (10 min). Must stay ≤ the
+    /// role's `max_ttl` — OpenBao refuses a longer TTL at sign time (400),
+    /// so every signature would fail.
+    #[serde(default = "default_ssh_cert_ttl_secs")]
+    pub ssh_cert_ttl_secs: u64,
+    /// Role on the OpenBao SSH CA sign endpoint (`/v1/ssh/sign/<role>`).
+    #[serde(default = "default_bao_ssh_sign_role")]
+    pub bao_ssh_sign_role: String,
+    /// mTLS client cert of the `agentgate` identity (path, not secret).
+    #[serde(default)]
+    pub bao_client_cert: Option<PathBuf>,
+    /// Private key of the `agentgate` client cert.
+    #[serde(default)]
+    pub bao_client_key: Option<PathBuf>,
+    /// CA used to verify the OpenBao server certificate.
+    #[serde(default)]
+    pub bao_ca_cert: Option<PathBuf>,
     /// User blacklist at family level — refused directly, never approved.
     #[serde(default)]
     pub blacklist: Vec<String>,
     /// Authorization matrix + registered public keys, one entry per agent.
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
+}
+
+/// CredsProvider backend selected by config. Only OpenBao is
+/// implemented in the MVP; the others parse but refuse at construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredsProviderKind {
+    #[default]
+    #[serde(rename = "openbao")]
+    OpenBao,
+    Local,
+    Bitwarden,
+    Infisical,
+}
+
+fn default_ssh_cert_ttl_secs() -> u64 {
+    600
+}
+
+fn default_bao_ssh_sign_role() -> String {
+    "ai-agent-role".to_string()
 }
 
 /// One agent: its registered public key and what it may run where.
@@ -95,6 +136,35 @@ allowed_families = ["docker restart"]
     #[test]
     fn rejects_missing_required_address() {
         let err = GatewayConfig::from_toml("listen = \"x\"").unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)));
+    }
+
+    #[test]
+    fn creds_provider_defaults_to_openbao_with_10min_ttl() {
+        let cfg = GatewayConfig::from_toml(MINIMAL).expect("minimal config must parse");
+        assert_eq!(cfg.creds_provider, CredsProviderKind::OpenBao);
+        assert_eq!(cfg.ssh_cert_ttl_secs, 600);
+        assert_eq!(cfg.bao_ssh_sign_role, "ai-agent-role");
+    }
+
+    #[test]
+    fn creds_provider_choice_is_one_config_line() {
+        for (value, kind) in [
+            ("openbao", CredsProviderKind::OpenBao),
+            ("local", CredsProviderKind::Local),
+            ("bitwarden", CredsProviderKind::Bitwarden),
+            ("infisical", CredsProviderKind::Infisical),
+        ] {
+            let toml = format!("{MINIMAL}\ncreds_provider = \"{value}\"\n");
+            let cfg = GatewayConfig::from_toml(&toml).expect("provider line must parse");
+            assert_eq!(cfg.creds_provider, kind);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_creds_provider() {
+        let toml = format!("{MINIMAL}\ncreds_provider = \"vault\"\n");
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
         assert!(matches!(err, CoreError::Config(_)));
     }
 }

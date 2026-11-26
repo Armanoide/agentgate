@@ -7,6 +7,18 @@ postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
+# CredsProvider backend, one line: openbao | local | bitwarden | infisical
+# (only openbao is implemented; the others refuse at construction).
+creds_provider = "openbao"
+# Throwaway SSH cert validity in seconds (10 min).
+ssh_cert_ttl_secs = 600
+# OpenBao SSH CA sign role — the prod role name on the vault.
+bao_ssh_sign_role = "ai-agent-role"
+# mTLS identity for the vault's cert listener — paths, not secrets.
+bao_client_cert = "/etc/agentgate/vault-client.crt"
+bao_client_key = "/etc/agentgate/vault-client.key"
+bao_ca_cert = "/etc/agentgate/client-ca.pem"
+
 # User blacklist, family level: refused directly, never approved.
 blacklist = ["shutdown", "reboot", "kill"]
 
