@@ -1,13 +1,13 @@
 //! In-memory fakes for every port, so pure logic runs without Redis,
 //! Postgres, OpenBao or SSH.
 
-use crate::error::CoreError;
-use crate::grant::matches;
-use crate::model::{
+use agentgate_core::error::CoreError;
+use agentgate_core::grant::matches;
+use agentgate_core::model::{
     Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter, SignatureRequest,
     SshCreds,
 };
-use crate::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
+use agentgate_core::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

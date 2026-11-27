@@ -1,0 +1,8 @@
+[package]
+name = "agentgate-fakes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentgate-core = { path = "../agentgate-core" }
+async-trait = { workspace = true }

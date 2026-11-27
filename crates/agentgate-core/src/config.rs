@@ -45,6 +45,12 @@ pub struct GatewayConfig {
     /// Authorization matrix + registered public keys, one entry per agent.
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
+    /// TLS certificate for the agent-facing API (path, not secret).
+    #[serde(default)]
+    pub tls_cert: Option<PathBuf>,
+    /// TLS private key for the agent-facing API (path, not secret).
+    #[serde(default)]
+    pub tls_key: Option<PathBuf>,
 }
 
 /// CredsProvider backend selected by config. Only OpenBao is

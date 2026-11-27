@@ -1,11 +1,18 @@
-//! `agentgate-gateway` — daemon stub: loads the versioned TOML config and
-//! initializes logging.
+//! `agentgate-gateway` — loads the versioned TOML config and serves the
+//! agent-facing API over TLS.
 
 use agentgate_core::config::GatewayConfig;
+#[cfg(feature = "fake-backend")]
+use agentgate_fakes::{FakeCredsProvider, FakeLogStore, FakeTargetExecutor};
+use agentgate_gateway::api::{router, AppState};
+use agentgate_gateway::auth::{parse_registered_keys, RegisteredKey};
 use anyhow::Context;
+#[cfg(feature = "fake-backend")]
+use std::sync::Arc;
 use std::{env, fs, process::ExitCode};
 
-fn main() -> anyhow::Result<ExitCode> {
+#[tokio::main]
+async fn main() -> anyhow::Result<ExitCode> {
     tracing_subscriber::fmt().init();
 
     let path = match env::args().nth(1) {
@@ -18,14 +25,60 @@ fn main() -> anyhow::Result<ExitCode> {
     }
 
     let config = load_config(&path)?;
+    // TLS is the documented contract — no plain-HTTP fallback.
+    let tls_cert = config
+        .tls_cert
+        .clone()
+        .context("tls_cert is required — the agent API serves TLS only")?;
+    let tls_key = config
+        .tls_key
+        .clone()
+        .context("tls_key is required — the agent API serves TLS only")?;
+
+    let keys = parse_registered_keys(&config)?;
+    let state = wire(&config, keys)?;
+
+    let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls_cert, &tls_key)
+        .await
+        .with_context(|| format!("tls cert/key {}", tls_cert.display()))?;
+    let listen: std::net::SocketAddr = config
+        .listen
+        .parse()
+        .context("listen address must be host:port")?;
     tracing::info!(
         listen = %config.listen,
-        postgres = %config.postgres_addr,
-        redis = %config.redis_addr,
         agents = config.agents.len(),
-        "gateway initialized (stub)"
+        "gateway serving"
     );
+    axum_server::bind_rustls(listen, tls)
+        .serve(router(state).into_make_service())
+        .await
+        .context("serve")?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Ports behind the `fake-backend` feature: fakes only when explicitly built in.
+#[cfg(feature = "fake-backend")]
+fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
+    Ok(AppState {
+        config: config.clone(),
+        keys,
+        creds: Arc::new(FakeCredsProvider),
+        targets: Arc::new(FakeTargetExecutor),
+        logs: Arc::new(FakeLogStore::default()),
+    })
+}
+
+/// Fail-closed default: real creds builds from config, but no real executor
+/// or logstore adapter exists — refuse to serve on fakes.
+#[cfg(not(feature = "fake-backend"))]
+fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
+    let creds =
+        agentgate_gateway::build_creds_provider(config).context("creds provider backend")?;
+    let _ = (keys, creds);
+    anyhow::bail!(
+        "no real executor/logstore adapter exists yet — build with --features fake-backend"
+    );
 }
 
 fn load_config(path: &str) -> anyhow::Result<GatewayConfig> {

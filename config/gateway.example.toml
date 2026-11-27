@@ -2,6 +2,10 @@
 # Copy to the deployment path and adjust addresses; nothing is hardcoded in the binary.
 
 listen = "127.0.0.1:8443"
+# TLS for the agent-facing API — paths, not secrets. The gateway refuses to
+# start without both: there is no plain-HTTP fallback.
+tls_cert = "/etc/agentgate/gateway.crt"
+tls_key = "/etc/agentgate/gateway.key"
 bao_addr = "https://127.0.0.1:8200"
 postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"

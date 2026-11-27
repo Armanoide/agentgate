@@ -1,13 +1,13 @@
 //! One test per port trait, run against its in-memory fake.
 
-use agentgate_core::fakes::{
-    FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient, FakeTargetExecutor,
-};
 use agentgate_core::model::{
     Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Grant, Level,
     LogFilter, SignatureRequest,
 };
 use agentgate_core::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
+use agentgate_fakes::{
+    FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient, FakeTargetExecutor,
+};
 use std::time::{Duration, SystemTime};
 
 #[tokio::test]

@@ -12,5 +12,6 @@ thiserror = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+agentgate-fakes = { path = "../agentgate-fakes" }
 serde_json = { workspace = true }
 tokio = { workspace = true }

@@ -1,5 +1,5 @@
 //! The five ports (I/O boundaries). Adapters live in the binary crates;
-//! tests run against the in-memory fakes in `crate::fakes`.
+//! tests run against the in-memory fakes in the agentgate-fakes crate.
 
 use crate::error::CoreError;
 use crate::model::{

@@ -3,11 +3,11 @@
 
 use agentgate_core::classification::classify;
 use agentgate_core::config::GatewayConfig;
-use agentgate_core::fakes::{FakeClock, FakeGrantStore};
 use agentgate_core::grant::{ttl_or_default, DEFAULT_GRANT_TTL};
 use agentgate_core::model::{Grant, Level};
 use agentgate_core::policy::{Decision, PolicyCheck};
 use agentgate_core::ports::GrantStore;
+use agentgate_fakes::{FakeClock, FakeGrantStore};
 use std::sync::Arc;
 use std::time::Duration;
 
