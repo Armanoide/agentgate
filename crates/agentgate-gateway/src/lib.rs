@@ -4,5 +4,7 @@
 pub mod api;
 pub mod auth;
 pub mod creds_openbao;
+pub mod grants_redis;
 
 pub use creds_openbao::build_creds_provider;
+pub use grants_redis::build_grant_store;

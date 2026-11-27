@@ -15,6 +15,7 @@ axum = { workspace = true }
 axum-server = { workspace = true, features = ["tls-rustls-ring"] }
 base64 = { workspace = true }
 rand_core = { workspace = true }
+redis = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
