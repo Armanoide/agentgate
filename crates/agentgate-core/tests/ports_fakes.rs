@@ -120,6 +120,7 @@ async fn fake_signer_client_returns_signature() {
             agent: "opencode".into(),
             family: "docker restart".into(),
             target_host: "node1".into(),
+            host_key: "ssh-ed25519 AAAA_TEST node1".into(),
             command_raw: "docker restart nginx".into(),
         })
         .await

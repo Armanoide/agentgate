@@ -75,6 +75,8 @@ pub struct SignatureRequest {
     pub agent: String,
     pub family: String,
     pub target_host: String,
+    /// Pinned host key the signature is bound to (OpenSSH format).
+    pub host_key: String,
     /// Command text to sign.
     pub command_raw: String,
 }

@@ -3,4 +3,18 @@ name = "agentgate-signer"
 version.workspace = true
 edition.workspace = true
 
-# No dependencies yet — the stub is std-only.
+[dependencies]
+agentgate-core = { workspace = true }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+libc = { workspace = true }
+redis = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+signature = { workspace = true }
+ssh-key = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+rand_core = { workspace = true }

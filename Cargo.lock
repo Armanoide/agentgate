@@ -96,6 +96,20 @@ dependencies = [
 [[package]]
 name = "agentgate-signer"
 version = "0.1.0"
+dependencies = [
+ "agentgate-core",
+ "anyhow",
+ "base64 0.22.1",
+ "libc",
+ "rand_core 0.6.4",
+ "redis",
+ "serde",
+ "serde_json",
+ "signature 2.2.0",
+ "ssh-key 0.6.7",
+ "tokio",
+ "toml",
+]
 
 [[package]]
 name = "aho-corasick"
