@@ -18,6 +18,7 @@ chrono = { workspace = true }
 rand_core = { workspace = true }
 redis = { workspace = true }
 reqwest = { workspace = true }
+russh = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ssh-key = { workspace = true }
