@@ -21,6 +21,7 @@ async-trait = "0.1"
 axum = "0.8"
 axum-server = { version = "0.9", default-features = false }
 base64 = "0.22"
+chrono = "0.4"
 tower = { version = "0.5", features = ["util"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 redis = { version = "1.8", features = ["tokio-comp"] }
@@ -31,7 +32,9 @@ serde_json = "1"
 sha2 = "0.10"
 ssh-key = { version = "0.6", features = ["ed25519", "alloc"] }
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "sync"] }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-uuid-1"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4"] }
