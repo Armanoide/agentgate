@@ -72,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "agentgate-core",
  "agentgate-fakes",
+ "agentgate-signer",
  "anyhow",
  "async-trait",
  "axum",
@@ -84,6 +85,7 @@ dependencies = [
  "russh",
  "serde",
  "serde_json",
+ "signature 2.2.0",
  "ssh-key 0.6.7",
  "tokio",
  "tokio-postgres",

@@ -30,4 +30,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 agentgate-fakes = { path = "../agentgate-fakes" }
+agentgate-signer = { path = "../agentgate-signer" }
+signature = { workspace = true }
 tower = { workspace = true }
