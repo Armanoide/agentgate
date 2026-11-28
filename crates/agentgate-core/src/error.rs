@@ -10,6 +10,8 @@ pub enum CoreError {
     Creds(String),
     #[error("grant store error: {0}")]
     GrantStore(String),
+    #[error("request store error: {0}")]
+    RequestStore(String),
     #[error("log store error: {0}")]
     LogStore(String),
     #[error("signer error: {0}")]

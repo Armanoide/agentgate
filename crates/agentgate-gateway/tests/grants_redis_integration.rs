@@ -157,9 +157,8 @@ async fn redis_grant_store_against_sandbox() {
         .put(&ephemeral, Duration::from_secs(1))
         .await
         .expect("put 1s");
-    // workspace tokio lacks the "time" feature — a blocking sleep is the
-    // honest wait here; Redis kills the grant on its own either way
-    std::thread::sleep(Duration::from_secs(2));
+    // Redis kills the grant on its own — 2s wait for a 1s TTL
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         store
             .check("opencode", "rm file", "node1")

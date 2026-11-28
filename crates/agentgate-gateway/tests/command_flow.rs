@@ -3,9 +3,11 @@
 
 use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
-use agentgate_core::model::{Command, CommandStatus, ExecOutput, SshCreds};
-use agentgate_core::ports::TargetExecutor;
-use agentgate_fakes::{FakeCredsProvider, FakeLogStore, FakeTargetExecutor};
+use agentgate_core::model::{Command, CommandStatus, ExecOutput, Grant, SshCreds};
+use agentgate_core::ports::{GrantStore, TargetExecutor};
+use agentgate_fakes::{
+    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeTargetExecutor,
+};
 use agentgate_gateway::api::{router, AppState};
 use agentgate_gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
 use axum::body::Body;
@@ -14,6 +16,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use std::sync::Arc;
+use std::time::Duration;
 use tower::ServiceExt;
 
 struct KeyPair {
@@ -88,19 +91,34 @@ allowed_families = ["df"]
 struct Harness {
     state: AppState,
     logs: Arc<FakeLogStore>,
+    grants: Arc<dyn GrantStore>,
+    requests: Arc<FakeApprovalStore>,
 }
 
 fn harness(config: GatewayConfig) -> Harness {
+    harness_with_grants(config, Arc::new(FakeGrantStore::default()))
+}
+
+fn harness_with_grants(config: GatewayConfig, grants: Arc<dyn GrantStore>) -> Harness {
     let keys = parse_registered_keys(&config).expect("keys must parse");
     let logs = Arc::new(FakeLogStore::default());
+    let requests = Arc::new(FakeApprovalStore::default());
+    let grants_handle = grants.clone();
     let state = AppState {
         config,
         keys,
         creds: Arc::new(FakeCredsProvider),
         targets: Arc::new(FakeTargetExecutor),
         logs: logs.clone(),
+        grants,
+        requests: requests.clone(),
     };
-    Harness { state, logs }
+    Harness {
+        state,
+        logs,
+        grants: grants_handle,
+        requests,
+    }
 }
 
 async fn post(
@@ -292,6 +310,138 @@ async fn l2_requires_approval_and_journals_pending() {
     assert_eq!(rows[0].status, CommandStatus::Pending);
     assert_eq!(rows[0].exit_code, None);
     assert!(harness.logs.decisions().is_empty());
+
+    let requests = harness.requests.requests();
+    assert_eq!(requests.len(), 1, "one open request per scope");
+    assert_eq!(requests[0].agent, "opencode");
+    assert_eq!(requests[0].target_host, "node1");
+    assert_eq!(requests[0].family, "cat");
+    assert_eq!(requests[0].level, agentgate_core::model::Level::L2);
+    assert_eq!(requests[0].command_raw, "cat /etc/passwd");
+}
+
+#[tokio::test]
+async fn second_submission_while_request_open_is_not_duplicated() {
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, first) = post(&harness, &body, Some(&sig)).await;
+    let (_, second) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(first["code_retour"], 7);
+    assert_eq!(second["code_retour"], 7);
+    let requests = harness.requests.requests();
+    assert_eq!(requests.len(), 1, "no duplicate while a request is open");
+    // both submissions are journaled — each attempt lands in the audit trail
+    assert_eq!(harness.logs.commands().len(), 2);
+}
+
+#[tokio::test]
+async fn forbidden_l3_refuses_immediately_without_creating_a_request() {
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["rm"]);
+    let harness = harness(config);
+    let body = request_body("rm -rf /", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 6);
+    assert!(
+        harness.requests.requests().is_empty(),
+        "forbidden commands create no request"
+    );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
+async fn grant_check_failure_fails_closed() {
+    struct FailingGrantStore;
+    #[async_trait::async_trait]
+    impl GrantStore for FailingGrantStore {
+        async fn put(&self, _grant: &Grant, _ttl: Duration) -> Result<(), CoreError> {
+            Err(CoreError::GrantStore("injected failure".into()))
+        }
+        async fn check(
+            &self,
+            _agent: &str,
+            _family: &str,
+            _target_host: &str,
+        ) -> Result<Option<Duration>, CoreError> {
+            Err(CoreError::GrantStore("injected failure".into()))
+        }
+    }
+
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["cat"]);
+    let harness = harness_with_grants(config, Arc::new(FailingGrantStore));
+    let body = request_body("cat /etc/passwd", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    // fail-closed: Redis failure must not degrade to "no grant"
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+    assert!(
+        harness.requests.requests().is_empty(),
+        "no request on fail-closed"
+    );
+    assert!(
+        harness.logs.commands().is_empty(),
+        "nothing journaled on fail-closed"
+    );
+}
+
+#[tokio::test]
+async fn granted_l3_never_executes_without_the_signer() {
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let harness = harness(config);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("docker restart nginx", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, json) = post(&harness, &body, Some(&sig)).await;
+
+    // the grant is valid — the policy says execute, the handler must refuse
+    // rather than execute without a signer signature
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+    assert_eq!(json["raison"], "signer not wired");
+    assert!(
+        json.get("sortie").is_none(),
+        "no output without execution: {json}"
+    );
+    assert!(
+        harness.requests.requests().is_empty(),
+        "a granted command is not pending"
+    );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "the refusal is audited");
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+    assert_eq!(rows[0].agent, "opencode");
+    assert_eq!(rows[0].family, "docker restart");
+    assert_eq!(rows[0].command_raw, "docker restart nginx");
 }
 
 #[tokio::test]

@@ -3,7 +3,9 @@
 
 use agentgate_core::config::GatewayConfig;
 #[cfg(feature = "fake-backend")]
-use agentgate_fakes::{FakeCredsProvider, FakeLogStore, FakeTargetExecutor};
+use agentgate_fakes::{
+    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeTargetExecutor,
+};
 use agentgate_gateway::api::{router, AppState};
 use agentgate_gateway::auth::{parse_registered_keys, RegisteredKey};
 use anyhow::Context;
@@ -66,6 +68,8 @@ fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppS
         creds: Arc::new(FakeCredsProvider),
         targets: Arc::new(FakeTargetExecutor),
         logs: Arc::new(FakeLogStore::default()),
+        grants: Arc::new(FakeGrantStore::default()),
+        requests: Arc::new(FakeApprovalStore::default()),
     })
 }
 

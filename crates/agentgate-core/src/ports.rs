@@ -1,10 +1,10 @@
-//! The five ports (I/O boundaries). Adapters live in the binary crates;
+//! The six ports (I/O boundaries). Adapters live in the binary crates;
 //! tests run against the in-memory fakes in the agentgate-fakes crate.
 
 use crate::error::CoreError;
 use crate::model::{
-    Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter, SignatureRequest,
-    SshCreds,
+    ApprovalRequest, Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter,
+    SignatureRequest, SshCreds,
 };
 use async_trait::async_trait;
 use std::time::Duration;
@@ -46,6 +46,18 @@ pub trait LogStore: Send + Sync {
 
     /// Search command rows by filter.
     async fn search(&self, filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError>;
+}
+
+/// Port: approval-request storage (Redis adapter, native TTL). The request
+/// is an ephemeral ask — it unlocks nothing and expires on its own.
+#[async_trait]
+pub trait ApprovalStore: Send + Sync {
+    /// Create a request for (agent, family, host) with the given TTL.
+    /// Returns `true` when created, `false` when a request is already open
+    /// for the same scope — a second submission is not a duplicate. The
+    /// boolean is for callers and tests; the handler responds identically
+    /// either way (exit 7 for both).
+    async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError>;
 }
 
 /// Port: Unix-socket client to `agentgate-signer`. The gateway holds no

@@ -6,10 +6,13 @@ use crate::auth::{authenticate, RegisteredKey};
 use agentgate_core::classification::{classify, Classification};
 use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
-use agentgate_core::model::{Command, CommandRecord, CommandStatus, ExitCode};
+use agentgate_core::model::{
+    ApprovalRequest, Command, CommandRecord, CommandStatus, ExitCode, Level,
+};
 use agentgate_core::policy::{Decision, PolicyCheck, Refusal};
-use agentgate_core::ports::{CredsProvider, LogStore, TargetExecutor};
+use agentgate_core::ports::{ApprovalStore, CredsProvider, GrantStore, LogStore, TargetExecutor};
 use agentgate_core::redact::redact_secrets;
+use agentgate_core::request::REQUEST_TTL;
 use axum::{
     body::Bytes,
     extract::State,
@@ -23,8 +26,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 /// Everything the handler needs: parsed config, registered keys and the
-/// fake-backed ports. The `FakeLogStore` is shared via `Arc` so tests can
-/// read the journal after the request completes.
+/// ports. The `FakeLogStore` is shared via `Arc` so tests can read the
+/// journal after the request completes.
 #[derive(Clone)]
 pub struct AppState {
     pub config: GatewayConfig,
@@ -32,6 +35,8 @@ pub struct AppState {
     pub creds: Arc<dyn CredsProvider>,
     pub targets: Arc<dyn TargetExecutor>,
     pub logs: Arc<dyn LogStore>,
+    pub grants: Arc<dyn GrantStore>,
+    pub requests: Arc<dyn ApprovalStore>,
 }
 
 /// Wire format — French field names as the contract documents.
@@ -106,33 +111,93 @@ async fn submit_command(
     };
 
     let classification = classify(&req.commande);
+    // L1 never needs a grant. L2/L3 read the store: a Redis failure is
+    // fail-closed — the command must not degrade to "no grant" silently.
+    let has_grant = if classification.level == Level::L1 {
+        false
+    } else {
+        match state
+            .grants
+            .check(&agent, &classification.family, &req.cible)
+            .await
+        {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(e) => return execution_error("grant check", e),
+        }
+    };
     let decision = state.config.evaluate(&PolicyCheck {
         agent: &agent,
         target_host: &req.cible,
         family: &classification.family,
         command: &req.commande,
         level: classification.level,
-        // shortcut: no grant check yet, has_grant always false
-        has_grant: false,
+        has_grant,
         // the auth signature proves identity, not approval — no signer signature yet
         has_signature: false,
     });
 
     match &decision {
-        Decision::Execute => execute_and_journal(&state, &agent, &req, &classification).await,
-        Decision::ApprovalRequired => match append_record(
-            &state,
-            &agent,
-            &req,
-            &classification,
-            CommandStatus::Pending,
-            None,
-        )
-        .await
-        {
-            Ok(()) => json_response("pending", None, None, decision.exit_code().code()),
-            Err(e) => execution_error("journal", e),
-        },
+        Decision::Execute => {
+            if classification.level == Level::L1 {
+                execute_and_journal(&state, &agent, &req, &classification).await
+            } else {
+                // L2/L3 with a grant: the signer is not wired yet — the
+                // command must never execute without it. The refusal is
+                // audited like any other denial.
+                let denied = append_record(
+                    &state,
+                    &agent,
+                    &req,
+                    &classification,
+                    CommandStatus::Denied,
+                    None,
+                )
+                .await;
+                if let Err(e) = denied {
+                    return execution_error("journal", e);
+                }
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(CommandResponse {
+                        statut: "error",
+                        sortie: None,
+                        raison: Some("signer not wired".into()),
+                        code_retour: ExitCode::SshError.code(),
+                    }),
+                )
+                    .into_response()
+            }
+        }
+        Decision::ApprovalRequired => {
+            // Journal first: every submission lands in the audit trail even
+            // if the request store is down — the attempt is the auditable
+            // event. A journaled pending row can outlive a request that never
+            // landed; an auditor reads it as an attempt, not an open request.
+            if let Err(e) = append_record(
+                &state,
+                &agent,
+                &req,
+                &classification,
+                CommandStatus::Pending,
+                None,
+            )
+            .await
+            {
+                return execution_error("journal", e);
+            }
+            let request = ApprovalRequest {
+                agent: agent.to_string(),
+                target_host: req.cible.clone(),
+                family: classification.family.clone(),
+                level: classification.level,
+                command_raw: req.commande.clone(),
+            };
+            match state.requests.create(&request, REQUEST_TTL).await {
+                Ok(_) => json_response("pending", None, None, decision.exit_code().code()),
+                Err(e) => execution_error("approval request", e),
+            }
+        }
         Decision::Refused(reason) => {
             let raison = match reason {
                 Refusal::NotAuthorized => "agent not authorized on (host, family)",
@@ -235,7 +300,7 @@ async fn append_record(
 fn execution_error(stage: &str, e: CoreError) -> Response {
     // shortcut: journal and creds failures also report code 9, until the
     // contract adds an internal error code
-    tracing::error!(stage, error = %e, "L1 flow failed");
+    tracing::error!(stage, error = %e, "gateway flow failed");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(CommandResponse {

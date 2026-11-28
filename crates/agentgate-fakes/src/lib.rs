@@ -4,10 +4,13 @@
 use agentgate_core::error::CoreError;
 use agentgate_core::grant::matches;
 use agentgate_core::model::{
-    Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter, SignatureRequest,
-    SshCreds,
+    ApprovalRequest, Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter,
+    SignatureRequest, SshCreds,
 };
-use agentgate_core::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
+use agentgate_core::ports::{
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+};
+use agentgate_core::request::request_key;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -123,6 +126,55 @@ impl GrantStore for FakeGrantStore {
             .and_then(|(_, deadline)| deadline.checked_duration_since(now))
             // Zero remaining is expired — Redis drops the key at its deadline.
             .filter(|remaining| !remaining.is_zero()))
+    }
+}
+
+/// Fake `ApprovalStore`: one open request per scope, expiry by injected clock.
+pub struct FakeApprovalStore {
+    inner: Mutex<Vec<(String, ApprovalRequest, Instant)>>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Default for FakeApprovalStore {
+    fn default() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+}
+
+impl FakeApprovalStore {
+    /// Store whose expiry follows an injected clock.
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            inner: Mutex::new(Vec::new()),
+            clock,
+        }
+    }
+
+    /// Live (unexpired) requests (test accessor).
+    pub fn requests(&self) -> Vec<ApprovalRequest> {
+        let now = self.clock.now();
+        self.inner
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, deadline)| *deadline > now)
+            .map(|(_, request, _)| request.clone())
+            .collect()
+    }
+}
+
+#[async_trait]
+impl ApprovalStore for FakeApprovalStore {
+    async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError> {
+        let key = request_key(&request.agent, &request.family, &request.target_host);
+        let now = self.clock.now();
+        let mut inner = self.inner.lock().unwrap();
+        inner.retain(|(_, _, deadline)| *deadline > now);
+        if inner.iter().any(|(existing, _, _)| existing == &key) {
+            return Ok(false);
+        }
+        inner.push((key, request.clone(), now + ttl));
+        Ok(true)
     }
 }
 

@@ -69,6 +69,23 @@ pub struct Grant {
     pub target_host: String,
 }
 
+/// An approval request created when a L2/L3 command has no valid grant:
+/// the gateway's ask for Norbert's decision, visible to the console.
+/// It unlocks nothing — only a grant (created on approval) does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRequest {
+    /// Agent identity (public key registered in gateway config).
+    pub agent: String,
+    /// Target host the command was submitted for.
+    pub target_host: String,
+    /// Normalized operation family.
+    pub family: String,
+    /// Classification level of the command.
+    pub level: Level,
+    /// Raw command text as received.
+    pub command_raw: String,
+}
+
 /// Signature request sent to the signer through `SignerClient`.
 #[derive(Debug, Clone)]
 pub struct SignatureRequest {

@@ -1,12 +1,15 @@
 //! One test per port trait, run against its in-memory fake.
 
 use agentgate_core::model::{
-    Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Grant, Level,
-    LogFilter, SignatureRequest,
+    ApprovalRequest, Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Grant,
+    Level, LogFilter, SignatureRequest,
 };
-use agentgate_core::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
+use agentgate_core::ports::{
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+};
 use agentgate_fakes::{
-    FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient, FakeTargetExecutor,
+    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
+    FakeTargetExecutor,
 };
 use std::time::{Duration, SystemTime};
 
@@ -197,6 +200,74 @@ async fn fake_grant_store_expires_after_ttl() {
         .await
         .unwrap()
         .is_none());
+}
+
+fn approval_request(family: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        agent: "opencode".into(),
+        target_host: "node1".into(),
+        family: family.into(),
+        level: Level::L3,
+        command_raw: format!("{family} nginx"),
+    }
+}
+
+#[tokio::test]
+async fn fake_approval_store_rejects_duplicate_scope() {
+    let store = FakeApprovalStore::default();
+    let request = approval_request("docker restart");
+
+    assert!(store
+        .create(&request, Duration::from_secs(300))
+        .await
+        .unwrap());
+    assert!(!store
+        .create(&request, Duration::from_secs(300))
+        .await
+        .unwrap());
+    // a different scope is not blocked
+    let other = approval_request("systemctl restart");
+    assert!(store
+        .create(&other, Duration::from_secs(300))
+        .await
+        .unwrap());
+    assert_eq!(store.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn fake_approval_store_expires_after_ttl() {
+    let store = FakeApprovalStore::default();
+    let request = approval_request("docker restart");
+
+    assert!(store
+        .create(&request, Duration::from_millis(100))
+        .await
+        .unwrap());
+    // core's dev-deps do not enable tokio's "time" feature
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(store.requests().is_empty(), "expired request is gone");
+    // the scope may be re-created once the first one lapses
+    assert!(store
+        .create(&request, Duration::from_secs(300))
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn fake_approval_store_requests_returns_only_live_ones() {
+    let store = FakeApprovalStore::default();
+    let live = approval_request("docker restart");
+    store.create(&live, Duration::from_secs(300)).await.unwrap();
+    let short = approval_request("systemctl restart");
+    store
+        .create(&short, Duration::from_millis(100))
+        .await
+        .unwrap();
+
+    std::thread::sleep(Duration::from_millis(150));
+    let requests = store.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].family, "docker restart");
 }
 
 fn logged(
