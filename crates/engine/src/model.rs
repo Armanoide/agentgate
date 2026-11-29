@@ -70,8 +70,10 @@ pub struct Grant {
 }
 
 /// An approval request created when a L2/L3 command has no valid grant:
-/// the gateway's ask for Norbert's decision, visible to the console.
-/// It unlocks nothing — only a grant (created on approval) does.
+/// the gateway's ask for the operator's decision, visible to the console.
+/// It unlocks nothing — only a grant (created on approval) does. The 5-minute
+/// window is enforced store-side (`expires_at` in the wire format), never
+/// re-compared by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
     /// Agent identity (public key registered in gateway config).
@@ -84,6 +86,9 @@ pub struct ApprovalRequest {
     pub level: Level,
     /// Raw command text as received.
     pub command_raw: String,
+    /// Host key pinned at creation time ("" when no pin) — the CLI re-checks
+    /// it so a rotated key invalidates the open request.
+    pub host_key: String,
 }
 
 /// Signature request sent to the signer through `SignerClient`.
@@ -152,7 +157,7 @@ pub struct DecisionRecord {
     pub family: String,
     pub level: Level,
     pub outcome: DecisionOutcome,
-    /// `norbert` · `auto_grant` · `policy_L1` · `timeout`.
+    /// The operator identity (`$USER`) · `auto_grant` · `policy_L1` · `timeout`.
     pub decided_by: String,
     /// Reason (mainly on refusal).
     pub reason: Option<String>,

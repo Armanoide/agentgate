@@ -2,7 +2,7 @@
 //! sandbox — the CLI approve path end to end: real stores, real Redis TTL,
 //! real Postgres decision row. Gated: runs only with AGENTGATE_CLI_INTEGRATION=1.
 
-use cli::{run_approve, ApproveArgs};
+use cli::{run_approve, run_deny, ApproveArgs, DenyArgs};
 use db::{build_approval_store, build_grant_store, build_log_store};
 use engine::config::GatewayConfig;
 use engine::model::{ApprovalRequest, Level};
@@ -142,11 +142,12 @@ async fn approve_places_grant_and_journals_approved_decision() {
     let logs = build_log_store(&config).expect("log store");
 
     let request = ApprovalRequest {
-        agent: "opencode".into(),
-        target_host: "node1".into(),
+        agent: "harnessA".into(),
+        target_host: "machineA".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: "docker restart nginx".into(),
+        host_key: "".into(),
     };
     approvals
         .create(&request, Duration::from_secs(300))
@@ -154,17 +155,17 @@ async fn approve_places_grant_and_journals_approved_decision() {
         .expect("create request");
 
     let args = ApproveArgs {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        host: "node1".into(),
+        host: "machineA".into(),
     };
-    run_approve(&*approvals, &*grants, &*logs, &args)
+    run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA")
         .await
         .expect("approve must succeed with an open request");
 
     // the grant is in Redis
     let ttl = grants
-        .check("opencode", "docker restart", "node1")
+        .check("harnessA", "docker restart", "machineA")
         .await
         .expect("grant check")
         .expect("grant must be placed");
@@ -177,22 +178,136 @@ async fn approve_places_grant_and_journals_approved_decision() {
     let decisions = raw_decisions(&pg_addr).await;
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].0, "approved");
-    assert_eq!(decisions[0].1, "norbert");
+    assert_eq!(decisions[0].1, "operatorA");
     assert_eq!(decisions[0].2, Some(7200));
 
     // the request is gone — a re-approve cannot place a second grant
     assert!(
         approvals
-            .get("opencode", "docker restart", "node1")
+            .get("harnessA", "docker restart", "machineA")
             .await
             .expect("get")
             .is_none(),
         "the approved request must be deleted"
     );
-    let second = run_approve(&*approvals, &*grants, &*logs, &args).await;
+    let second = run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA").await;
     assert!(second.is_err(), "a re-approve must refuse");
     assert_eq!(second.unwrap_err().exit_code(), 6, "refused");
     let decisions = raw_decisions(&pg_addr).await;
+    assert_eq!(decisions.len(), 1, "one decision row — never two");
+}
+
+async fn raw_deny_decisions(pg_addr: &str) -> Vec<(String, String, Option<String>, Option<i32>)> {
+    let url = format!("postgres://agentgate@{pg_addr}/agentgate");
+    let mut cfg = url.parse::<tokio_postgres::Config>().expect("config");
+    cfg.connect_timeout(Duration::from_secs(2));
+    let (client, connection) = cfg.connect(NoTls).await.expect("connect");
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            println!("pg connection closed: {e}");
+        }
+    });
+    let rows = client
+        .query(
+            "SELECT outcome, decided_by, reason, grant_ttl_seconds FROM decisions ORDER BY ts ASC, id ASC",
+            &[],
+        )
+        .await
+        .expect("raw decision read");
+    rows.iter()
+        .map(|r| {
+            let outcome: String = r.get(0);
+            let decided_by: String = r.get(1);
+            let reason: Option<String> = r.get(2);
+            let grant_ttl: Option<i32> = r.get(3);
+            (outcome, decided_by, reason, grant_ttl)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn deny_journals_denied_decision_with_motif_and_closes_request() {
+    if std::env::var("AGENTGATE_CLI_INTEGRATION").ok().as_deref() != Some("1") {
+        eprintln!("skipping: set AGENTGATE_CLI_INTEGRATION=1");
+        return;
+    }
+    let redis_dir = sandbox_dir("redis");
+    let pg_dir = sandbox_dir("pg");
+    let (redis_name, redis_port) = sandbox_up(&redis_dir, "redis_sandbox.sh");
+    let (pg_name, pg_port) = sandbox_up(&pg_dir, "postgres_sandbox.sh");
+    let _redis = Sandbox {
+        dir: redis_dir,
+        name: redis_name,
+        script: "redis_sandbox.sh",
+    };
+    let _pg = Sandbox {
+        dir: pg_dir,
+        name: pg_name,
+        script: "postgres_sandbox.sh",
+    };
+
+    let redis_addr = format!("dind:{redis_port}");
+    let pg_addr = format!("dind:{pg_port}");
+    let config = config(&redis_addr, &pg_addr);
+
+    let approvals = build_approval_store(&config).expect("approval store");
+    let grants = build_grant_store(&config).expect("grant store");
+    let logs = build_log_store(&config).expect("log store");
+
+    let request = ApprovalRequest {
+        agent: "harnessA".into(),
+        target_host: "machineA".into(),
+        family: "docker restart".into(),
+        level: Level::L3,
+        command_raw: "docker restart nginx".into(),
+        host_key: "".into(),
+    };
+    approvals
+        .create(&request, Duration::from_secs(300))
+        .await
+        .expect("create request");
+
+    let args = DenyArgs {
+        agent: "harnessA".into(),
+        family: "docker restart".into(),
+        host: "machineA".into(),
+        reason: "out of policy".into(),
+    };
+    let message = run_deny(&*approvals, &*logs, &args, "", "operatorA")
+        .await
+        .expect("deny must succeed with an open request");
+    assert_eq!(message, "denied: out of policy");
+
+    let decisions = raw_deny_decisions(&pg_addr).await;
+    assert_eq!(decisions.len(), 1, "one decision row");
+    assert_eq!(decisions[0].0, "denied");
+    assert_eq!(decisions[0].1, "operatorA");
+    assert_eq!(decisions[0].2, Some("out of policy".to_string()));
+    assert_eq!(decisions[0].3, None, "deny journals no grant TTL");
+
+    // no grant is placed by a denial
+    assert!(
+        grants
+            .check("harnessA", "docker restart", "machineA")
+            .await
+            .expect("grant check")
+            .is_none(),
+        "no grant without an approval"
+    );
+
+    // the request is gone — a re-deny cannot journal a second decision
+    assert!(
+        approvals
+            .get("harnessA", "docker restart", "machineA")
+            .await
+            .expect("get")
+            .is_none(),
+        "the denied request must be deleted"
+    );
+    let second = run_deny(&*approvals, &*logs, &args, "", "operatorA").await;
+    assert!(second.is_err(), "a re-deny must refuse");
+    assert_eq!(second.unwrap_err().exit_code(), 6, "refused");
+    let decisions = raw_deny_decisions(&pg_addr).await;
     assert_eq!(decisions.len(), 1, "one decision row — never two");
 }
 
@@ -226,16 +341,16 @@ async fn approve_refuses_without_open_request() {
     let logs = build_log_store(&config).expect("log store");
 
     let args = ApproveArgs {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        host: "node1".into(),
+        host: "machineA".into(),
     };
-    let result = run_approve(&*approvals, &*grants, &*logs, &args).await;
+    let result = run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA").await;
     assert!(result.is_err(), "no open request must refuse");
     assert_eq!(result.unwrap_err().exit_code(), 6);
     assert!(
         grants
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .expect("grant check")
             .is_none(),

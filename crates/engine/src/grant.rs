@@ -65,17 +65,17 @@ mod tests {
 
     fn grant() -> Grant {
         Grant {
-            agent: "opencode".into(),
+            agent: "harnessA".into(),
             family: "docker restart".into(),
-            target_host: "node1".into(),
+            target_host: "machineA".into(),
         }
     }
 
     #[test]
     fn key_encodes_exact_scope() {
         assert_eq!(
-            grant_key("opencode", "docker restart", "node1"),
-            "agentgate:grant:opencode:docker restart:node1"
+            grant_key("harnessA", "docker restart", "machineA"),
+            "agentgate:grant:harnessA:docker restart:machineA"
         );
     }
 
@@ -83,7 +83,7 @@ mod tests {
     fn encode_is_compact_scope_json_in_fixed_field_order() {
         assert_eq!(
             encode_grant(&grant()),
-            r#"{"agent":"opencode","family":"docker restart","target_host":"node1"}"#
+            r#"{"agent":"harnessA","family":"docker restart","target_host":"machineA"}"#
         );
     }
 

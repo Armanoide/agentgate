@@ -207,7 +207,7 @@ async fn openbao_sign_only_flow_against_sandbox() {
     // 1. Happy path: throwaway creds for `agent`, TTL read back from the signed cert.
     let provider = build_creds_provider(&config(&addr, &dir, 600)).expect("openbao provider");
     let (creds, ttl) = provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("get_ssh_creds");
     assert_eq!(creds.username, "agent");
@@ -258,7 +258,7 @@ async fn openbao_sign_only_flow_against_sandbox() {
     );
 
     // 3. Role gate: `allowed_users=agent` refuses any other principal.
-    let as_root_user = provider.get_ssh_creds("node1", "root").await;
+    let as_root_user = provider.get_ssh_creds("machineA", "root").await;
     assert!(as_root_user.is_err(), "principal root must be refused");
 
     // 4. Expiration: sshd refuses exactly on the not_after timestamp — wait
@@ -266,7 +266,7 @@ async fn openbao_sign_only_flow_against_sandbox() {
     //    (valid_before tracks the requested TTL, no minimum floor).
     let quick = OpenBaoCredsProvider::from_config(&config(&addr, &dir, 1)).expect("1s provider");
     let (short_creds, _) = quick
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("1s cert");
     let short =
@@ -295,14 +295,14 @@ async fn openbao_sign_only_flow_against_sandbox() {
     let mut out_of_range_entry = entry.clone();
     out_of_range_entry["bound_cidrs"] = serde_json::json!(["10.98.0.0/16"]);
     declare(&client, &cert_url, &root, out_of_range_entry).await;
-    let out_of_range = provider.get_ssh_creds("node1", "agent").await;
+    let out_of_range = provider.get_ssh_creds("machineA", "agent").await;
     assert!(
         out_of_range.is_err(),
         "login from outside bound_cidrs must be refused"
     );
     declare(&client, &cert_url, &root, entry).await;
     provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("login restored");
 }
@@ -325,11 +325,11 @@ async fn openbao_edge_cases_against_sandbox() {
     // 1. Truly throwaway: two consecutive calls must produce two
     //    different private keys and two different certificates (no key cache).
     let (first, _) = provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("first creds");
     let (second, _) = provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("second creds");
     assert_ne!(
@@ -356,7 +356,7 @@ async fn openbao_edge_cases_against_sandbox() {
     ghost_cfg.bao_ssh_sign_role = "ghost-role".into();
     let ghost = OpenBaoCredsProvider::from_config(&ghost_cfg).expect("ghost provider");
     let err = ghost
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect_err("unknown role must be refused");
     assert!(matches!(err, CoreError::Creds(_)), "{err}");
@@ -370,7 +370,7 @@ async fn openbao_edge_cases_against_sandbox() {
     unlisted.bao_client_key = Some(ghost_key);
     let unlisted = OpenBaoCredsProvider::from_config(&unlisted).expect("ghost identity constructs");
     let err = unlisted
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect_err("undeclared client cert must be refused");
     assert!(matches!(err, CoreError::Creds(_)), "{err}");
@@ -389,12 +389,12 @@ async fn openbao_edge_cases_against_sandbox() {
     });
     declare(&client, &cert_url, &root, short_ttl).await;
     provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("login with 1s token");
     std::thread::sleep(Duration::from_secs(2));
     provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("second call must re-login — a cached token would be expired");
     let restored = serde_json::json!({
@@ -463,7 +463,7 @@ async fn openbao_ttl_capped_by_role_max_ttl_against_sandbox() {
     cfg.bao_ssh_sign_role = "capped".into();
     let provider = OpenBaoCredsProvider::from_config(&cfg).expect("capped provider");
     let err = provider
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect_err("ttl 600 above role max_ttl 300 must be refused");
     assert!(matches!(err, CoreError::Creds(_)), "{err}");
@@ -483,7 +483,7 @@ async fn openbao_ttl_capped_by_role_max_ttl_against_sandbox() {
     cfg = config(&addr, &dir, 0);
     let zero = OpenBaoCredsProvider::from_config(&cfg).expect("ttl-0 provider");
     let (creds, ttl) = zero
-        .get_ssh_creds("node1", "agent")
+        .get_ssh_creds("machineA", "agent")
         .await
         .expect("ttl-0 creds");
     let cert = ssh_key::Certificate::from_openssh(creds.certificate_pem.as_deref().expect("cert"))

@@ -82,11 +82,11 @@ fn signed<'a>(c: PolicyCheck<'a>) -> PolicyCheck<'a> {
 fn forbidden_pattern_refused_even_authorized_granted_and_signed() {
     let cfg = config(
         &[],
-        &agent("opencode", &["node1"], &["rm", "docker restart"]),
+        &agent("harnessA", &["machineA"], &["rm", "docker restart"]),
     );
     let refused = signed(granted(check(
-        "opencode",
-        "node1",
+        "harnessA",
+        "machineA",
         "rm",
         "rm -rf /",
         Level::L3,
@@ -97,8 +97,8 @@ fn forbidden_pattern_refused_even_authorized_granted_and_signed() {
     );
     assert_eq!(
         cfg.evaluate(&granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "docker restart",
             "docker restart nginx",
             Level::L3,
@@ -117,12 +117,12 @@ fn blacklisted_family_refused_even_granted_and_signed() {
         .chain(WRITABLE.iter().map(|(f, _)| *f))
         .chain(READABLE.iter().map(|(f, _)| *f))
         .collect();
-    let cfg = config(BLACKLISTED, &agent("opencode", &["node1"], &all));
+    let cfg = config(BLACKLISTED, &agent("harnessA", &["machineA"], &all));
     for family in BLACKLISTED {
         let command = format!("{family} now");
         let refused = signed(granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             family,
             &command,
             Level::L3,
@@ -134,8 +134,8 @@ fn blacklisted_family_refused_even_granted_and_signed() {
         );
     }
     let clean = signed(granted(check(
-        "opencode",
-        "node1",
+        "harnessA",
+        "machineA",
         "docker restart",
         "docker restart nginx",
         Level::L3,
@@ -151,16 +151,16 @@ fn matrix_refuses_before_any_approval_request() {
         &[],
         &format!(
             "{}{}",
-            agent("opencode", &["node1"], &["docker restart"]),
-            agent("hermes", &["nas"], &["df"])
+            agent("harnessA", &["machineA"], &["docker restart"]),
+            agent("harnessB", &["machineB"], &["df"])
         ),
     );
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
             "agent absent from the matrix, no grant → refused not pending",
             check(
-                "hermes",
-                "node1",
+                "harnessB",
+                "machineA",
                 "docker restart",
                 "docker restart x",
                 Level::L3,
@@ -170,8 +170,8 @@ fn matrix_refuses_before_any_approval_request() {
         (
             "host outside the matrix, grant + signature presented",
             signed(granted(check(
-                "opencode",
-                "node2",
+                "harnessA",
+                "machineB",
                 "docker restart",
                 "docker restart x",
                 Level::L3,
@@ -181,8 +181,8 @@ fn matrix_refuses_before_any_approval_request() {
         (
             "family outside the matrix but clean",
             granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "docker stop",
                 "docker stop x",
                 Level::L3,
@@ -206,12 +206,15 @@ fn matrix_refuses_before_any_approval_request() {
 fn empty_matrix_refuses_everything() {
     let cfg = config(&[], "");
     let cases: Vec<(&str, PolicyCheck)> = vec![
-        ("L1 read", check("opencode", "node1", "df", "df", Level::L1)),
+        (
+            "L1 read",
+            check("harnessA", "machineA", "df", "df", Level::L1),
+        ),
         (
             "L2 read with grant",
             granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "cat .env",
                 "cat .env",
                 Level::L2,
@@ -220,8 +223,8 @@ fn empty_matrix_refuses_everything() {
         (
             "L3 write with grant + signature",
             signed(granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "docker restart",
                 "docker restart nginx",
                 Level::L3,
@@ -240,13 +243,15 @@ fn empty_matrix_refuses_everything() {
 /// An agent registered with no hosts and no families has no rights at all.
 #[test]
 fn agent_without_hosts_or_families_refuses_everything() {
-    let cfg = config(&[], &agent("opencode", &[], &[]));
+    let cfg = config(&[], &agent("harnessA", &[], &[]));
     for (family, command, level) in [
         ("df", "df", Level::L1),
         ("cat .env", "cat .env", Level::L2),
         ("docker restart", "docker restart nginx", Level::L3),
     ] {
-        let granted = signed(granted(check("opencode", "node1", family, command, level)));
+        let granted = signed(granted(check(
+            "harnessA", "machineA", family, command, level,
+        )));
         assert_eq!(
             cfg.evaluate(&granted),
             Decision::Refused(Refusal::NotAuthorized),
@@ -259,12 +264,12 @@ fn agent_without_hosts_or_families_refuses_everything() {
 #[test]
 fn clean_l3_executes_with_grant_or_asks_approval_without() {
     let families: Vec<&str> = WRITABLE.iter().map(|(f, _)| *f).collect();
-    let cfg = config(&[], &agent("opencode", &["node1"], &families));
+    let cfg = config(&[], &agent("harnessA", &["machineA"], &families));
     for (family, command) in WRITABLE {
         assert_eq!(
             cfg.evaluate(&granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 family,
                 command,
                 Level::L3,
@@ -273,7 +278,7 @@ fn clean_l3_executes_with_grant_or_asks_approval_without() {
             "{family} with a grant"
         );
         assert_eq!(
-            cfg.evaluate(&check("opencode", "node1", family, command, Level::L3)),
+            cfg.evaluate(&check("harnessA", "machineA", family, command, Level::L3)),
             Decision::ApprovalRequired,
             "{family} without a grant"
         );
@@ -285,16 +290,16 @@ fn clean_l3_executes_with_grant_or_asks_approval_without() {
 #[test]
 fn l1_auto_and_l2_approval_below_the_gates() {
     let families: Vec<&str> = READABLE.iter().map(|(f, _)| *f).collect();
-    let cfg = config(&[], &agent("opencode", &["node1"], &families));
+    let cfg = config(&[], &agent("harnessA", &["machineA"], &families));
     assert_eq!(
-        cfg.evaluate(&check("opencode", "node1", "df", "df", Level::L1)),
+        cfg.evaluate(&check("harnessA", "machineA", "df", "df", Level::L1)),
         Decision::Execute,
         "the blacklist must not gate an unlisted L1"
     );
     assert_eq!(
         cfg.evaluate(&check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "cat .env",
             "cat .env",
             Level::L2
@@ -304,8 +309,8 @@ fn l1_auto_and_l2_approval_below_the_gates() {
     );
     assert_eq!(
         cfg.evaluate(&granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "cat .env",
             "cat .env",
             Level::L2,
@@ -321,12 +326,16 @@ fn l1_auto_and_l2_approval_below_the_gates() {
 fn blacklist_matching_is_exact_not_prefixed() {
     let cfg = config(
         &["docker restart"],
-        &agent("opencode", &["node1"], &["docker restart", "docker stop"]),
+        &agent(
+            "harnessA",
+            &["machineA"],
+            &["docker restart", "docker stop"],
+        ),
     );
     assert_eq!(
         cfg.evaluate(&granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "docker stop",
             "docker stop nginx",
             Level::L3,
@@ -345,19 +354,19 @@ fn simulated_signature_never_changes_the_outcome() {
         &format!(
             "{}{}",
             agent(
-                "opencode",
-                &["node1"],
+                "harnessA",
+                &["machineA"],
                 &["docker restart", "rm", "shutdown", "cat .env"]
             ),
-            agent("hermes", &["nas"], &["df"])
+            agent("harnessB", &["machineB"], &["df"])
         ),
     );
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
             "execute",
             granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "docker restart",
                 "docker restart nginx",
                 Level::L3,
@@ -367,8 +376,8 @@ fn simulated_signature_never_changes_the_outcome() {
         (
             "approval required",
             check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "docker restart",
                 "docker restart nginx",
                 Level::L3,
@@ -378,8 +387,8 @@ fn simulated_signature_never_changes_the_outcome() {
         (
             "blacklisted",
             granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "shutdown",
                 "shutdown now",
                 Level::L3,
@@ -389,8 +398,8 @@ fn simulated_signature_never_changes_the_outcome() {
         (
             "not authorized",
             check(
-                "hermes",
-                "node1",
+                "harnessB",
+                "machineA",
                 "docker restart",
                 "docker restart x",
                 Level::L3,
@@ -399,7 +408,7 @@ fn simulated_signature_never_changes_the_outcome() {
         ),
         (
             "forbidden pattern",
-            granted(check("opencode", "node1", "rm", "rm -rf /", Level::L3)),
+            granted(check("harnessA", "machineA", "rm", "rm -rf /", Level::L3)),
             Decision::Refused(Refusal::Forbidden),
         ),
     ];
@@ -434,19 +443,25 @@ fn decisions_carry_their_semantic_exit_codes() {
 fn hard_gates_refuse_at_any_level_including_l1() {
     let cfg = config(
         &["shutdown"],
-        &agent("opencode", &["node1"], &["shutdown", "df"]),
+        &agent("harnessA", &["machineA"], &["shutdown", "df"]),
     );
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
             "blacklisted family classified L1",
-            check("opencode", "node1", "shutdown", "shutdown now", Level::L1),
+            check(
+                "harnessA",
+                "machineA",
+                "shutdown",
+                "shutdown now",
+                Level::L1,
+            ),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
             "blacklisted family L1 with grant + signature",
             signed(granted(check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "shutdown",
                 "shutdown now",
                 Level::L1,
@@ -455,7 +470,7 @@ fn hard_gates_refuse_at_any_level_including_l1() {
         ),
         (
             "forbidden pattern classified L1",
-            check("opencode", "node1", "df", "rm -rf /", Level::L1),
+            check("harnessA", "machineA", "df", "rm -rf /", Level::L1),
             Decision::Refused(Refusal::Forbidden),
         ),
     ];
@@ -474,19 +489,25 @@ fn gates_are_ordered_forbidden_then_blacklist_then_matrix() {
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
             "blacklisted family, empty matrix → Forbidden not NotAuthorized",
-            check("opencode", "node1", "shutdown", "shutdown now", Level::L3),
+            check(
+                "harnessA",
+                "machineA",
+                "shutdown",
+                "shutdown now",
+                Level::L3,
+            ),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
             "forbidden pattern, unknown agent → Forbidden not NotAuthorized",
-            check("ghost", "node9", "docker restart", "rm -rf /", Level::L3),
+            check("ghost", "machineZ", "docker restart", "rm -rf /", Level::L3),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
             "control: matrix violation alone → NotAuthorized",
             check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "docker restart",
                 "docker restart x",
                 Level::L3,
@@ -509,14 +530,14 @@ fn blacklist_is_runtime_config_not_code() {
     let text = |blacklist: &[&str]| -> String {
         format!(
             "{ADDRESSES}blacklist = {blacklist:?}\n{}",
-            agent("opencode", &["node1"], &["shutdown"])
+            agent("harnessA", &["machineA"], &["shutdown"])
         )
     };
     let open = GatewayConfig::from_toml(&text(&[])).expect("open config must parse");
     assert_eq!(
         open.evaluate(&check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "shutdown",
             "shutdown now",
             Level::L3
@@ -526,8 +547,8 @@ fn blacklist_is_runtime_config_not_code() {
     );
     assert_eq!(
         open.evaluate(&signed(granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "shutdown",
             "shutdown now",
             Level::L3,
@@ -537,8 +558,8 @@ fn blacklist_is_runtime_config_not_code() {
     let closed = GatewayConfig::from_toml(&text(&["shutdown"])).expect("closed config parses");
     assert_eq!(
         closed.evaluate(&signed(granted(check(
-            "opencode",
-            "node1",
+            "harnessA",
+            "machineA",
             "shutdown",
             "shutdown now",
             Level::L3,

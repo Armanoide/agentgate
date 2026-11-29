@@ -104,15 +104,15 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown", "reboot", "kill"]
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1", "node2"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA", "machineB"]
 allowed_families = ["docker restart", "systemctl restart", "df", "cat .env"]
 
 [[agents]]
-name = "hermes"
-public_key = "ssh-ed25519 AAAA_TEST hermes"
-allowed_hosts = ["nas"]
+name = "harnessB"
+public_key = "ssh-ed25519 AAAA_TEST harnessB"
+allowed_hosts = ["machineB"]
 allowed_families = ["docker restart", "df"]
 "#;
 
@@ -147,7 +147,7 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check("opencode", "node1", "rm", "rm -rf /", Level::L3)
+                    ..check("harnessA", "machineA", "rm", "rm -rf /", Level::L3)
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
@@ -156,7 +156,13 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check("opencode", "node1", "shutdown", "shutdown now", Level::L3)
+                    ..check(
+                        "harnessA",
+                        "machineA",
+                        "shutdown",
+                        "shutdown now",
+                        Level::L3,
+                    )
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
@@ -166,8 +172,8 @@ allowed_families = ["docker restart", "df"]
                     has_grant: true,
                     has_signature: true,
                     ..check(
-                        "opencode",
-                        "node1",
+                        "harnessA",
+                        "machineA",
                         "docker restart",
                         "docker restart nginx",
                         Level::L3,
@@ -178,8 +184,8 @@ allowed_families = ["docker restart", "df"]
             (
                 "clean L3 without grant → approval first",
                 check(
-                    "opencode",
-                    "node1",
+                    "harnessA",
+                    "machineA",
                     "docker restart",
                     "docker restart nginx",
                     Level::L3,
@@ -191,8 +197,8 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     ..check(
-                        "hermes",
-                        "node1",
+                        "harnessB",
+                        "machineA",
                         "docker restart",
                         "docker restart x",
                         Level::L3,
@@ -202,17 +208,17 @@ allowed_families = ["docker restart", "df"]
             ),
             (
                 "unknown agent → refused",
-                check("ghost", "node1", "df", "df", Level::L1),
+                check("ghost", "machineA", "df", "df", Level::L1),
                 Decision::Refused(Refusal::NotAuthorized),
             ),
             (
                 "L1 authorized → auto-execute",
-                check("opencode", "node2", "df", "df -h", Level::L1),
+                check("harnessA", "machineB", "df", "df -h", Level::L1),
                 Decision::Execute,
             ),
             (
                 "L2 without grant → approval",
-                check("opencode", "node1", "cat .env", "cat .env", Level::L2),
+                check("harnessA", "machineA", "cat .env", "cat .env", Level::L2),
                 Decision::ApprovalRequired,
             ),
         ];
@@ -226,8 +232,8 @@ allowed_families = ["docker restart", "df"]
         let cfg = config();
         assert_eq!(
             cfg.evaluate(&check(
-                "opencode",
-                "node1",
+                "harnessA",
+                "machineA",
                 "shutdown now",
                 "shutdown now",
                 Level::L3

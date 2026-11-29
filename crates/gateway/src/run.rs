@@ -1,6 +1,9 @@
-//! `agentgate-gateway` — loads the versioned TOML config and serves the
-//! agent-facing API over TLS.
+//! Boot the gateway: load the versioned TOML config and serve the agent-facing
+//! API over TLS. Called by `agentgate serve`; `run()` never reads the process
+//! environment — the CLI layer resolves the config path.
 
+use crate::api::{router, AppState};
+use crate::auth::{parse_registered_keys, RegisteredKey};
 use anyhow::Context;
 use engine::config::GatewayConfig;
 #[cfg(feature = "fake-backend")]
@@ -8,26 +11,14 @@ use fakes::{
     FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
     FakeTargetExecutor,
 };
-use gateway::api::{router, AppState};
-use gateway::auth::{parse_registered_keys, RegisteredKey};
+use std::fs;
 #[cfg(feature = "fake-backend")]
 use std::sync::Arc;
-use std::{env, fs, process::ExitCode};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<ExitCode> {
+pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     tracing_subscriber::fmt().init();
 
-    let path = match env::args().nth(1) {
-        Some(p) => p,
-        None => env::var("AGENTGATE_CONFIG").unwrap_or_default(),
-    };
-    if path.is_empty() {
-        eprintln!("usage: agentgate-gateway <config.toml>  (or set $AGENTGATE_CONFIG)");
-        return Ok(ExitCode::from(2));
-    }
-
-    let config = load_config(&path)?;
+    let config = load_config(config_path)?;
     // TLS is the documented contract — no plain-HTTP fallback.
     let tls_cert = config
         .tls_cert
@@ -57,7 +48,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         .serve(router(state).into_make_service())
         .await
         .context("serve")?;
-    Ok(ExitCode::SUCCESS)
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 /// Ports behind the `fake-backend` feature: fakes only when explicitly built in.
@@ -75,15 +66,26 @@ fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppS
     })
 }
 
-/// Fail-closed default: real creds builds from config, but no real executor
-/// or logstore adapter exists — refuse to serve on fakes.
+/// Real wiring, fail-closed: every adapter builds from config and a failure
+/// names the stage, not a generic refusal.
 #[cfg(not(feature = "fake-backend"))]
 fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
-    let creds = gateway::build_creds_provider(config).context("creds provider backend")?;
-    let _ = (keys, creds);
-    anyhow::bail!(
-        "no real executor/logstore adapter exists yet — build with --features fake-backend"
-    );
+    let creds = crate::build_creds_provider(config).context("creds provider")?;
+    let targets = crate::build_target_executor(config).context("target executor")?;
+    let signer = crate::build_signer_client(config).context("signer client")?;
+    let grants = db::build_grant_store(config).context("grant store")?;
+    let requests = db::build_approval_store(config).context("approval store")?;
+    let logs = db::build_log_store(config).context("log store")?;
+    Ok(AppState {
+        config: config.clone(),
+        keys,
+        creds: std::sync::Arc::from(creds),
+        targets: std::sync::Arc::from(targets),
+        logs: std::sync::Arc::from(logs),
+        grants: std::sync::Arc::from(grants),
+        requests: std::sync::Arc::from(requests),
+        signer: std::sync::Arc::from(signer),
+    })
 }
 
 fn load_config(path: &str) -> anyhow::Result<GatewayConfig> {

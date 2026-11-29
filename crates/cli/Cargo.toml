@@ -4,13 +4,17 @@ version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "agentgate-cli"
+name = "agentgate"
 path = "src/main.rs"
 
 [dependencies]
 engine = { workspace = true }
 db = { path = "../db" }
+gateway = { path = "../gateway" }
+client = { workspace = true }
+clap = { workspace = true }
 tokio = { workspace = true }
+anyhow = { workspace = true }
 
 [dev-dependencies]
 fakes = { workspace = true }

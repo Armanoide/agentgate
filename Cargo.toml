@@ -7,6 +7,7 @@ members = [
     "crates/signer",
     "crates/cli",
     "crates/fakes",
+    "crates/client",
 ]
 
 [workspace.package]
@@ -17,8 +18,10 @@ rust-version = "1.89"
 [workspace.dependencies]
 engine = { path = "crates/engine" }
 fakes = { path = "crates/fakes" }
+client = { path = "crates/client" }
 anyhow = "1"
 async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
 axum = "0.8"
 axum-server = { version = "0.9", default-features = false }
 base64 = "0.22"

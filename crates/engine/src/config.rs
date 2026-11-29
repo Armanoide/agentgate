@@ -137,17 +137,17 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown", "reboot", "kill"]
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1", "node2"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA", "machineB"]
 allowed_families = ["docker restart"]
 "#
         );
         let cfg = GatewayConfig::from_toml(&toml).expect("full config must parse");
         assert_eq!(cfg.blacklist, ["shutdown", "reboot", "kill"]);
         assert_eq!(cfg.agents.len(), 1);
-        assert_eq!(cfg.agents[0].name, "opencode");
-        assert_eq!(cfg.agents[0].allowed_hosts, ["node1", "node2"]);
+        assert_eq!(cfg.agents[0].name, "harnessA");
+        assert_eq!(cfg.agents[0].allowed_hosts, ["machineA", "machineB"]);
     }
 
     #[test]
@@ -190,19 +190,19 @@ allowed_families = ["docker restart"]
         let toml = format!(
             r#"{MINIMAL}
 [[hosts]]
-host = "node1"
-host_key = "ssh-ed25519 AAAA_TEST node1"
+host = "machineA"
+host_key = "ssh-ed25519 AAAA_TEST machineA"
 
 [[hosts]]
-host = "node2:2222"
-host_key = "ssh-ed25519 AAAA_TEST node2"
+host = "machineB:2222"
+host_key = "ssh-ed25519 AAAA_TEST machineB"
 "#
         );
         let cfg = GatewayConfig::from_toml(&toml).expect("pinned hosts must parse");
         assert_eq!(cfg.hosts.len(), 2);
-        assert_eq!(cfg.hosts[0].host, "node1");
-        assert_eq!(cfg.hosts[0].host_key, "ssh-ed25519 AAAA_TEST node1");
-        assert_eq!(cfg.hosts[1].host, "node2:2222");
+        assert_eq!(cfg.hosts[0].host, "machineA");
+        assert_eq!(cfg.hosts[0].host_key, "ssh-ed25519 AAAA_TEST machineA");
+        assert_eq!(cfg.hosts[1].host, "machineB:2222");
     }
 
     #[test]
@@ -213,7 +213,7 @@ host_key = "ssh-ed25519 AAAA_TEST node2"
 
     #[test]
     fn host_entry_requires_both_fields() {
-        let toml = format!("{MINIMAL}\n[[hosts]]\nhost = \"node1\"\n");
+        let toml = format!("{MINIMAL}\n[[hosts]]\nhost = \"machineA\"\n");
         let err = GatewayConfig::from_toml(&toml).unwrap_err();
         assert!(matches!(err, CoreError::Config(_)), "{err}");
     }

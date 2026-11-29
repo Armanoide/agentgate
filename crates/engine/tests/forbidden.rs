@@ -236,16 +236,16 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = []
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA"]
 allowed_families = ["docker restart"]
 "#;
     let cfg = GatewayConfig::from_toml(toml).expect("test config must parse");
     for (id, command) in DENY {
         let decision = cfg.evaluate(&PolicyCheck {
-            agent: "opencode",
-            target_host: "node1",
+            agent: "harnessA",
+            target_host: "machineA",
             family: "docker restart",
             command,
             level: Level::L3,
@@ -261,8 +261,8 @@ allowed_families = ["docker restart"]
     }
     assert_eq!(
         cfg.evaluate(&PolicyCheck {
-            agent: "opencode",
-            target_host: "node1",
+            agent: "harnessA",
+            target_host: "machineA",
             family: "docker restart",
             command: "docker restart nginx",
             level: Level::L3,

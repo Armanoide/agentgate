@@ -23,7 +23,7 @@ trap '[ $? -ne 0 ] && docker rm -f "$NAME" || true' EXIT
 
 mkdir -p "$SANDBOX"
 
-# protected-mode off: clients arrive from the opencode container (non-loopback
+# protected-mode off: clients arrive from the test container (non-loopback
 # source inside the dind) and would be refused — safe on a throwaway sandbox.
 RUN_OK=0
 for PORT in $(seq 18300 18304); do

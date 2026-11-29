@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
-const HOST_KEY: &str = "ssh-ed25519 AAAA_TEST node1";
+const HOST_KEY: &str = "ssh-ed25519 AAAA_TEST machineA";
 const CMD: &str = "docker restart nginx";
 
 struct Sandbox {
@@ -202,19 +202,19 @@ async fn signer_signs_only_granted_scopes() {
     //    against the pubkey derived in-test over the exact payload; ceil of
     //    PTTL recovers the EX seconds, so the reconstructed ttl is exact.
     let request = SignatureRequest {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        target_host: "node1".into(),
+        target_host: "machineA".into(),
         host_key: HOST_KEY.into(),
         command_raw: CMD.into(),
     };
     let grant = Grant {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        target_host: "node1".into(),
+        target_host: "machineA".into(),
     };
     put_grant(&mut redis, &grant, 3600).await;
-    let resp = sign(&socket, "opencode", "docker restart", "node1").await;
+    let resp = sign(&socket, "harnessA", "docker restart", "machineA").await;
     assert_eq!(
         resp.as_object().expect("object response").len(),
         1,
@@ -232,10 +232,10 @@ async fn signer_signs_only_granted_scopes() {
 
     // 2-5. wrong agent/family/host and absent grant → error, never a signature
     for (case, agent, family, host) in [
-        ("wrong agent", "hermes", "docker restart", "node1"),
-        ("wrong family", "opencode", "systemctl restart", "node1"),
-        ("wrong host", "opencode", "docker restart", "node2"),
-        ("no grant", "opencode", "rm file", "node1"),
+        ("wrong agent", "harnessB", "docker restart", "machineA"),
+        ("wrong family", "harnessA", "systemctl restart", "machineA"),
+        ("wrong host", "harnessA", "docker restart", "machineB"),
+        ("no grant", "harnessA", "rm file", "machineA"),
     ] {
         let resp = sign(&socket, agent, family, host).await;
         assert!(resp.get("signature").is_none(), "{case}: {resp}");
@@ -245,7 +245,7 @@ async fn signer_signs_only_granted_scopes() {
     // 6. malformed line → refusal, and the signer keeps serving
     let resp = call(&socket, b"not json\n").await;
     assert!(resp["error"].is_string(), "malformed: {resp}");
-    let resp = sign(&socket, "opencode", "docker restart", "node1").await;
+    let resp = sign(&socket, "harnessA", "docker restart", "machineA").await;
     assert!(
         resp["signature"].is_string(),
         "signer must still serve after garbage: {resp}"
@@ -260,7 +260,7 @@ async fn signer_signs_only_granted_scopes() {
     while started.elapsed() < Duration::from_secs(2) {
         tokio::task::yield_now().await;
     }
-    let resp = sign(&socket, "opencode", "docker restart", "node1").await;
+    let resp = sign(&socket, "harnessA", "docker restart", "machineA").await;
     assert!(resp.get("signature").is_none(), "expired: {resp}");
     assert!(resp["error"].is_string(), "expired: {resp}");
 
@@ -271,7 +271,7 @@ async fn signer_signs_only_granted_scopes() {
     // the case-7 grant expired — a fresh one is needed to prove the server
     // is still up
     put_grant(&mut redis, &grant, 3600).await;
-    let resp = sign(&socket, "opencode", "docker restart", "node1").await;
+    let resp = sign(&socket, "harnessA", "docker restart", "machineA").await;
     assert!(resp["signature"].is_string(), "after oversize: {resp}");
 }
 

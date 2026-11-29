@@ -11,8 +11,8 @@ use engine::model::{
 };
 use engine::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
 use fakes::{
-    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
-    FakeTargetExecutor,
+    Clock, FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
+    FakeSignerClient, FakeTargetExecutor, SystemClock,
 };
 use gateway::api::{router, AppState};
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
@@ -68,17 +68,17 @@ allowed_families = [{families}]
     GatewayConfig::from_toml(&toml).expect("config must parse")
 }
 
-/// Config like `config_for`, with the pinned host key for `node1`.
+/// Config like `config_for`, with the pinned host key for `machineA`.
 fn config_for_pinned(name: &str, public: &str, hosts: &[&str], families: &[&str]) -> GatewayConfig {
     let mut config = config_for(name, public, hosts, families);
     config.hosts.push(engine::config::HostConfig {
-        host: "node1".into(),
-        host_key: "ssh-ed25519 AAAA_PINNED node1".into(),
+        host: "machineA".into(),
+        host_key: "ssh-ed25519 AAAA_PINNED machineA".into(),
     });
     config
 }
 
-/// Config registering several agents, all authorized on node1 for `df`.
+/// Config registering several agents, all authorized on machineA for `df`.
 fn config_with_agents(agents: &[(&str, &str)]) -> GatewayConfig {
     let mut toml = r#"listen = "127.0.0.1:8443"
 bao_addr = "https://127.0.0.1:8200"
@@ -93,7 +93,7 @@ signer_socket = "/run/agentgate/signer.sock"
 [[agents]]
 name = "{name}"
 public_key = "{public}"
-allowed_hosts = ["node1"]
+allowed_hosts = ["machineA"]
 allowed_families = ["df"]
 "#
         ));
@@ -109,14 +109,32 @@ struct Harness {
 }
 
 fn harness(config: GatewayConfig) -> Harness {
-    harness_with_grants(config, Arc::new(FakeGrantStore::default()))
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    harness_with_clock(config, clock)
+}
+
+/// Harness with an injected clock — expiry tests advance it instead of sleeping.
+fn harness_with_clock(config: GatewayConfig, clock: Arc<dyn Clock>) -> Harness {
+    harness_with_stores(
+        config,
+        Arc::new(FakeGrantStore::with_clock(clock.clone())),
+        Arc::new(FakeApprovalStore::with_clock(clock)),
+    )
 }
 
 fn harness_with_grants(config: GatewayConfig, grants: Arc<dyn GrantStore>) -> Harness {
+    harness_with_stores(config, grants, Arc::new(FakeApprovalStore::default()))
+}
+
+fn harness_with_stores(
+    config: GatewayConfig,
+    grants: Arc<dyn GrantStore>,
+    requests: Arc<FakeApprovalStore>,
+) -> Harness {
     let keys = parse_registered_keys(&config).expect("keys must parse");
     let logs = Arc::new(FakeLogStore::default());
-    let requests = Arc::new(FakeApprovalStore::default());
     let grants_handle = grants.clone();
+    let requests_handle = requests.clone();
     let state = AppState {
         config,
         keys,
@@ -124,14 +142,14 @@ fn harness_with_grants(config: GatewayConfig, grants: Arc<dyn GrantStore>) -> Ha
         targets: Arc::new(FakeTargetExecutor),
         logs: logs.clone(),
         grants,
-        requests: requests.clone(),
+        requests: requests_handle.clone(),
         signer: Arc::new(FakeSignerClient),
     };
     Harness {
         state,
         logs,
         grants: grants_handle,
-        requests,
+        requests: requests_handle,
     }
 }
 
@@ -178,9 +196,9 @@ fn current_ts() -> u64 {
 #[tokio::test]
 async fn l1_success_returns_redacted_sortie_and_journals() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -193,8 +211,8 @@ async fn l1_success_returns_redacted_sortie_and_journals() {
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
-    assert_eq!(row.agent, "opencode");
-    assert_eq!(row.target_host, "node1");
+    assert_eq!(row.agent, "harnessA");
+    assert_eq!(row.target_host, "machineA");
     assert_eq!(row.level, engine::model::Level::L1);
     assert_eq!(row.family, "df");
     assert_eq!(row.command_raw, "df -h");
@@ -224,11 +242,11 @@ async fn l1_sortie_is_redacted_and_secrets_never_reach_log_or_response() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let mut harness = harness(config);
     harness.state.targets = Arc::new(SecretExecutor);
 
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -250,9 +268,9 @@ async fn l1_sortie_is_redacted_and_secrets_never_reach_log_or_response() {
 async fn bad_signature_refuses_without_journaling() {
     let pair = keypair();
     let other = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     // signed by a key the gateway never registered
     let sig = sign(&other.key, body.as_bytes());
 
@@ -272,9 +290,9 @@ async fn bad_signature_refuses_without_journaling() {
 #[tokio::test]
 async fn missing_signature_refuses_without_journaling() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
 
     let (status, json) = post(&harness, &body, None).await;
 
@@ -287,9 +305,9 @@ async fn missing_signature_refuses_without_journaling() {
 #[tokio::test]
 async fn unauthorized_agent_on_host_is_refused_and_journaled() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node2"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineB"], &["df"]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -304,8 +322,8 @@ async fn unauthorized_agent_on_host_is_refused_and_journaled() {
 
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].agent, "opencode");
-    assert_eq!(rows[0].target_host, "node1");
+    assert_eq!(rows[0].agent, "harnessA");
+    assert_eq!(rows[0].target_host, "machineA");
     assert_eq!(rows[0].status, CommandStatus::Denied);
     assert_eq!(rows[0].exit_code, None);
     assert_eq!(rows[0].decision_id, None);
@@ -315,9 +333,9 @@ async fn unauthorized_agent_on_host_is_refused_and_journaled() {
 #[tokio::test]
 async fn l2_requires_approval_and_journals_pending() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["cat"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
     let harness = harness(config);
-    let body = request_body("cat /etc/passwd", "node1", "agent");
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -338,8 +356,8 @@ async fn l2_requires_approval_and_journals_pending() {
 
     let requests = harness.requests.requests();
     assert_eq!(requests.len(), 1, "one open request per scope");
-    assert_eq!(requests[0].agent, "opencode");
-    assert_eq!(requests[0].target_host, "node1");
+    assert_eq!(requests[0].agent, "harnessA");
+    assert_eq!(requests[0].target_host, "machineA");
     assert_eq!(requests[0].family, "cat");
     assert_eq!(requests[0].level, engine::model::Level::L2);
     assert_eq!(requests[0].command_raw, "cat /etc/passwd");
@@ -348,9 +366,9 @@ async fn l2_requires_approval_and_journals_pending() {
 #[tokio::test]
 async fn second_submission_while_request_open_is_not_duplicated() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["cat"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
     let harness = harness(config);
-    let body = request_body("cat /etc/passwd", "node1", "agent");
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (_, first) = post(&harness, &body, Some(&sig)).await;
@@ -367,9 +385,9 @@ async fn second_submission_while_request_open_is_not_duplicated() {
 #[tokio::test]
 async fn forbidden_l3_refuses_immediately_without_creating_a_request() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["rm"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["rm"]);
     let harness = harness(config);
-    let body = request_body("rm -rf /", "node1", "agent");
+    let body = request_body("rm -rf /", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -405,9 +423,9 @@ async fn grant_check_failure_fails_closed() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["cat"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
     let harness = harness_with_grants(config, Arc::new(FailingGrantStore));
-    let body = request_body("cat /etc/passwd", "node1", "agent");
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -428,21 +446,21 @@ async fn grant_check_failure_fails_closed() {
 #[tokio::test]
 async fn granted_l3_executes_and_journals_auto_grant() {
     let pair = keypair();
-    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let harness = harness(config);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1".into(),
+                target_host: "machineA".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -456,14 +474,14 @@ async fn granted_l3_executes_and_journals_auto_grant() {
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1, "one command row");
     assert_eq!(rows[0].status, CommandStatus::Executed);
-    assert_eq!(rows[0].agent, "opencode");
+    assert_eq!(rows[0].agent, "harnessA");
     assert_eq!(rows[0].family, "docker restart");
     assert_eq!(rows[0].command_raw, "docker restart nginx");
     let decisions = harness.logs.decisions();
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].outcome, DecisionOutcome::AutoGrant);
     assert_eq!(decisions[0].decided_by, "auto_grant");
-    assert_eq!(decisions[0].agent, "opencode");
+    assert_eq!(decisions[0].agent, "harnessA");
     assert_eq!(decisions[0].family, "docker restart");
     assert!(
         decisions[0].grant_ttl.is_some(),
@@ -483,22 +501,22 @@ async fn granted_l3_signer_refusal_denies_and_executes_nothing() {
     }
 
     let pair = keypair();
-    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let mut harness = harness(config);
     harness.state.signer = Arc::new(FailingSigner);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1".into(),
+                target_host: "machineA".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -508,8 +526,11 @@ async fn granted_l3_signer_refusal_denies_and_executes_nothing() {
     assert_eq!(json["statut"], "error");
     assert_eq!(json["code_retour"], 9);
     assert!(
-        json["raison"].as_str().unwrap().contains("grant mismatch"),
-        "the signer reason is reported: {json}"
+        json["raison"]
+            .as_str()
+            .unwrap()
+            .contains("execution failed"),
+        "the signer reason is a fixed string: {json}"
     );
     assert!(
         json.get("sortie").is_none(),
@@ -547,22 +568,22 @@ async fn granted_l3_decision_journal_failure_reports_error() {
     }
 
     let pair = keypair();
-    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let mut harness = harness(config);
     harness.state.logs = Arc::new(DecisionFailingLogs);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1".into(),
+                target_host: "machineA".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -589,22 +610,22 @@ async fn granted_l3_creds_failure_returns_500() {
     }
 
     let pair = keypair();
-    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let mut harness = harness(config);
     harness.state.creds = Arc::new(FailingCreds);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1".into(),
+                target_host: "machineA".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -622,21 +643,21 @@ async fn granted_l3_creds_failure_returns_500() {
 async fn granted_l3_without_pinned_host_refuses_before_the_signer() {
     let pair = keypair();
     // no pinned host key in config — the signer refuses to bind
-    let config = config_for("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let harness = harness(config);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1".into(),
+                target_host: "machineA".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -652,7 +673,7 @@ async fn granted_l3_without_pinned_host_refuses_before_the_signer() {
 #[tokio::test]
 async fn malformed_body_with_valid_signature_is_400() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
     let body = r#"{"commande":"df -h"}"#; // missing cible and user
     let sig = sign(&pair.key, body.as_bytes());
@@ -668,7 +689,7 @@ async fn malformed_body_with_valid_signature_is_400() {
 async fn malformed_body_with_bad_signature_is_6_not_400() {
     let pair = keypair();
     let other = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
     let body = "not json";
     let sig = sign(&other.key, body.as_bytes());
@@ -686,9 +707,9 @@ async fn forbidden_pattern_is_refused_before_approval_and_journaled_denied() {
     // A registered key authorizes nothing past the forbidden patterns: the
     // refusal is definitive, so no approval request is ever created.
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = request_body("rm -rf /", "node1", "agent");
+    let body = request_body("rm -rf /", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -727,10 +748,10 @@ async fn nonzero_target_exit_code_agrees_between_response_and_journal() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let mut harness = harness(config);
     harness.state.targets = Arc::new(FailExecutor);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -760,10 +781,10 @@ async fn clean_l3_pends_approval_without_calling_executor() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["docker restart"]);
     let mut harness = harness(config);
     harness.state.targets = Arc::new(ExplodingExecutor);
-    let body = request_body("docker restart nginx", "node1", "agent");
+    let body = request_body("docker restart nginx", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -796,10 +817,10 @@ async fn stderr_reaches_sortie() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let mut harness = harness(config);
     harness.state.targets = Arc::new(NoisyExecutor);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -815,13 +836,16 @@ async fn stderr_reaches_sortie() {
 
 #[tokio::test]
 async fn signature_attributes_journal_to_the_signing_agent_not_the_first() {
-    let opencode = keypair();
-    let hermes = keypair();
-    let config = config_with_agents(&[("opencode", &opencode.public), ("hermes", &hermes.public)]);
+    let harness_a = keypair();
+    let harness_b = keypair();
+    let config = config_with_agents(&[
+        ("harnessA", &harness_a.public),
+        ("harnessB", &harness_b.public),
+    ]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     // signed by the second registered agent — identity comes from the key, not order
-    let sig = sign(&hermes.key, body.as_bytes());
+    let sig = sign(&harness_b.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
 
@@ -830,26 +854,26 @@ async fn signature_attributes_journal_to_the_signing_agent_not_the_first() {
 
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].agent, "hermes");
+    assert_eq!(rows[0].agent, "harnessB");
 }
 
 #[tokio::test]
 async fn revoked_key_removed_from_config_is_refused_end_to_end() {
-    let opencode = keypair();
-    let hermes = keypair();
-    // both were registered; hermes's key has been removed from the matrix
-    let config = config_with_agents(&[("opencode", &opencode.public)]);
+    let harness_a = keypair();
+    let harness_b = keypair();
+    // both were registered; harnessB's key has been removed from the matrix
+    let config = config_with_agents(&[("harnessA", &harness_a.public)]);
     let harness = harness(config);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
 
-    let sig = sign(&hermes.key, body.as_bytes());
+    let sig = sign(&harness_b.key, body.as_bytes());
     let (status, json) = post(&harness, &body, Some(&sig)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["statut"], "refused");
     assert_eq!(json["code_retour"], 6);
 
     // the remaining agent is untouched by the revocation
-    let sig = sign(&opencode.key, body.as_bytes());
+    let sig = sign(&harness_a.key, body.as_bytes());
     let (status, json) = post(&harness, &body, Some(&sig)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["statut"], "executed");
@@ -857,7 +881,7 @@ async fn revoked_key_removed_from_config_is_refused_end_to_end() {
 
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].agent, "opencode");
+    assert_eq!(rows[0].agent, "harnessA");
 }
 
 #[tokio::test]
@@ -875,10 +899,10 @@ async fn executor_error_journals_denied_and_returns_500_error_shape() {
     }
 
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let mut harness = harness(config);
     harness.state.targets = Arc::new(FailingExecutor);
-    let body = request_body("df -h", "node1", "agent");
+    let body = request_body("df -h", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -895,9 +919,9 @@ async fn executor_error_journals_denied_and_returns_500_error_shape() {
 #[tokio::test]
 async fn stale_timestamp_is_refused() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = request_body_with_ts("df -h", "node1", "agent", current_ts() - 600);
+    let body = request_body_with_ts("df -h", "machineA", "agent", current_ts() - 600);
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -911,9 +935,9 @@ async fn stale_timestamp_is_refused() {
 #[tokio::test]
 async fn missing_timestamp_is_refused() {
     let pair = keypair();
-    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["df"]);
     let harness = harness(config);
-    let body = r#"{"commande":"df -h","cible":"node1","user":"agent"}"#.to_string();
+    let body = r#"{"commande":"df -h","cible":"machineA","user":"agent"}"#.to_string();
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -926,35 +950,35 @@ async fn missing_timestamp_is_refused() {
 #[tokio::test]
 async fn host_pin_matches_full_strings_only() {
     let pair = keypair();
-    // allowed on node1:2222, pinned only on "node1" — a partial match must not
-    // bind the signer to node1's key for a different target string
+    // allowed on machineA:2222, pinned only on "machineA" — a partial match must not
+    // bind the signer to machineA's key for a different target string
     let mut config = config_for(
-        "opencode",
+        "harnessA",
         &pair.public,
-        &["node1:2222"],
+        &["machineA:2222"],
         &["docker restart"],
     );
     config.hosts.push(engine::config::HostConfig {
-        host: "node1".into(),
-        host_key: "ssh-ed25519 AAAA_PINNED node1".into(),
+        host: "machineA".into(),
+        host_key: "ssh-ed25519 AAAA_PINNED machineA".into(),
     });
     let harness = harness(config);
     harness
         .grants
         .put(
             &Grant {
-                agent: "opencode".into(),
+                agent: "harnessA".into(),
                 family: "docker restart".into(),
-                target_host: "node1:2222".into(),
+                target_host: "machineA:2222".into(),
             },
             std::time::Duration::from_secs(3600),
         )
         .await
         .expect("grant");
-    // the grant covers "node1:2222" exactly — honored — but the pin in
-    // config is "node1": the signer must bind to the exact target's key.
+    // the grant covers "machineA:2222" exactly — honored — but the pin in
+    // config is "machineA": the signer must bind to the exact target's key.
     // A different string must not fall back to another host's pin.
-    let body = request_body("docker restart nginx", "node1:2222", "agent");
+    let body = request_body("docker restart nginx", "machineA:2222", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
     let (status, json) = post(&harness, &body, Some(&sig)).await;
@@ -965,4 +989,117 @@ async fn host_pin_matches_full_strings_only() {
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1, "the refusal is audited");
     assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
+async fn stale_request_journals_expired_and_repends_fresh() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let clock = Arc::new(FakeClock::default());
+    let harness = harness_with_clock(config, clock.clone());
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, first) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(first["code_retour"], 7);
+
+    clock.advance(Duration::from_secs(301));
+    let (_, second) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(second["statut"], "pending");
+    assert_eq!(second["code_retour"], 7);
+    // the old request is gone; the fresh one carries the same scope
+    let requests = harness.requests.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].family, "cat");
+    assert_eq!(requests[0].command_raw, "cat /etc/passwd");
+    // the stale request is journaled as expired — for the OLD scope
+    let decisions = harness.logs.decisions();
+    assert_eq!(decisions.len(), 1, "one decision row");
+    assert_eq!(decisions[0].outcome, DecisionOutcome::Expired);
+    assert_eq!(decisions[0].decided_by, "timeout");
+    assert_eq!(decisions[0].reason, None);
+    assert_eq!(decisions[0].agent, "harnessA");
+    assert_eq!(decisions[0].family, "cat");
+    assert_eq!(decisions[0].target_host, "machineA");
+    assert_eq!(decisions[0].level, engine::model::Level::L2);
+    // both submissions are journaled as pending
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.status == CommandStatus::Pending));
+}
+
+#[tokio::test]
+async fn host_key_change_journals_invalidation_and_repends_fresh() {
+    let pair = keypair();
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let mut harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, first) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(first["code_retour"], 7);
+
+    // the rotation happens between the two submissions
+    harness
+        .state
+        .config
+        .hosts
+        .iter_mut()
+        .find(|h| h.host == "machineA")
+        .unwrap()
+        .host_key = "ssh-ed25519 AAAA_NEW_KEY machineA".into();
+
+    let (_, second) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(second["statut"], "pending");
+    assert_eq!(second["code_retour"], 7);
+    let decisions = harness.logs.decisions();
+    assert_eq!(decisions.len(), 1, "one decision row");
+    assert_eq!(decisions[0].outcome, DecisionOutcome::Denied);
+    assert_eq!(decisions[0].decided_by, "invalidation");
+    assert_eq!(decisions[0].reason, Some("host key changed".to_string()));
+    assert_eq!(decisions[0].family, "cat");
+    // the fresh request carries the new pin
+    let requests = harness.requests.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].host_key, "ssh-ed25519 AAAA_NEW_KEY machineA");
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.status == CommandStatus::Pending));
+}
+
+#[tokio::test]
+async fn grant_expired_at_submit_pends_approval_without_executing() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["docker restart"]);
+    let clock = Arc::new(FakeClock::default());
+    let harness = harness_with_clock(config, clock.clone());
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "harnessA".into(),
+                family: "docker restart".into(),
+                target_host: "machineA".into(),
+            },
+            Duration::from_secs(2 * 60 * 60),
+        )
+        .await
+        .expect("grant");
+    clock.advance(Duration::from_secs(2 * 60 * 60 + 1));
+
+    let body = request_body("docker restart nginx", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+    let (_, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(json["statut"], "pending");
+    assert_eq!(json["code_retour"], 7);
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "one journaled row");
+    assert_eq!(rows[0].status, CommandStatus::Pending, "no execution");
+    assert!(harness.logs.decisions().is_empty());
+    let requests = harness.requests.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].family, "docker restart");
 }

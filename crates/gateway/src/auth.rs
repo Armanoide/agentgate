@@ -7,8 +7,9 @@ use engine::config::GatewayConfig;
 use engine::error::CoreError;
 use ssh_key::{PublicKey, SshSig};
 
-/// Namespace agents sign under — fixed by the contract, never configurable.
-pub const AUTH_NAMESPACE: &str = "agentgate-auth";
+/// Namespace agents sign under — fixed by the contract, never configurable;
+/// re-exported so tests and the client share the wire contract.
+pub use engine::wire::AUTH_NAMESPACE;
 
 /// One registered agent: its OpenSSH public key and the name to report.
 #[derive(Clone, Debug)]
@@ -102,37 +103,37 @@ public_key = "{public_key}"
 
     #[test]
     fn parse_registered_keys_rejects_unparsable_key() {
-        let config = agent_config("opencode", "not-a-key");
+        let config = agent_config("harnessA", "not-a-key");
         let err = parse_registered_keys(&config).expect_err("bad key must fail");
         assert!(matches!(err, CoreError::Config(_)));
-        assert!(err.to_string().contains("opencode"), "{err}");
+        assert!(err.to_string().contains("harnessA"), "{err}");
     }
 
     #[test]
     fn parse_registered_keys_accepts_valid_key() {
         let (_, public) = keypair();
-        let config = agent_config("opencode", &public);
+        let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).expect("valid key must parse");
         assert_eq!(keys.len(), 1);
-        assert_eq!(keys[0].name, "opencode");
+        assert_eq!(keys[0].name, "harnessA");
     }
 
     #[test]
     fn valid_signature_returns_agent_name() {
         let (key, public) = keypair();
-        let config = agent_config("opencode", &public);
+        let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).unwrap();
         let body = br#"{"commande":"df -h"}"#;
         let header = sign(&key, body, AUTH_NAMESPACE);
         let agent = authenticate(&keys, body, Some(&header)).expect("valid signature");
-        assert_eq!(agent, "opencode");
+        assert_eq!(agent, "harnessA");
     }
 
     #[test]
     fn bad_signature_is_refused() {
         let (_, public) = keypair();
         let (other_key, _) = keypair();
-        let config = agent_config("opencode", &public);
+        let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).unwrap();
         let body = br#"{"commande":"df -h"}"#;
         // signed by a different key than the registered one
@@ -144,7 +145,7 @@ public_key = "{public_key}"
     #[test]
     fn signature_over_different_body_is_refused() {
         let (key, public) = keypair();
-        let config = agent_config("opencode", &public);
+        let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).unwrap();
         let header = sign(&key, b"the real body", AUTH_NAMESPACE);
         let err = authenticate(&keys, b"tampered body", Some(&header))
@@ -155,7 +156,7 @@ public_key = "{public_key}"
     #[test]
     fn namespace_mismatch_is_refused() {
         let (key, public) = keypair();
-        let config = agent_config("opencode", &public);
+        let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).unwrap();
         let body = b"body";
         let header = sign(&key, body, "some-other-namespace");

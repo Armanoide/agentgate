@@ -3,6 +3,7 @@
 //! serializes I/O.
 
 pub mod approval_redis;
+pub mod error;
 pub mod grants_redis;
 pub mod hosts;
 pub mod logs_postgres;

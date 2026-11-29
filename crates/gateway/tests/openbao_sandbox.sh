@@ -13,7 +13,7 @@ if [ "$CMD" = "down" ]; then
     exit 0
 fi
 
-APP_MOUNT=/home/opencode/app
+APP_MOUNT="$HOME/app"
 NAME="agentgate-bao-$(date +%s)-$$"
 # up failing after docker run would otherwise leave the container on the host
 trap '[ $? -ne 0 ] && ssh-host "docker rm -f $NAME" || true' EXIT
@@ -54,7 +54,11 @@ listener "tcp" {
 EOF
 
 # The sandbox dir lives under the shared app mount — docker sees it on the host.
-HOST_APP=$(ssh-host "docker inspect opencode --format '{{range .Mounts}}{{if eq .Destination \"$APP_MOUNT\"}}{{.Source}}{{end}}{{end}}'")
+HOST_APP=""
+for CID in $(ssh-host "docker ps --format '{{.Names}}'"); do
+    SRC=$(ssh-host "docker inspect $CID --format '{{range .Mounts}}{{if eq .Destination \"$APP_MOUNT\"}}{{.Source}}{{end}}{{end}}'")
+    if [ -n "$SRC" ]; then HOST_APP=$SRC; break; fi
+done
 [ -n "$HOST_APP" ] || { echo "cannot map $APP_MOUNT to a host path" >&2; exit 1; }
 HOST_SANDBOX="$HOST_APP${SANDBOX#"$APP_MOUNT"}"
 

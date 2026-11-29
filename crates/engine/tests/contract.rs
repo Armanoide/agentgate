@@ -40,7 +40,7 @@ fn malformed_toml_is_rejected_as_config_error() {
         ),
         (
             "broken agent table",
-            format!("{VALID}[[agents\nname = \"opencode\"\n"),
+            format!("{VALID}[[agents\nname = \"harnessA\"\n"),
         ),
     ];
 

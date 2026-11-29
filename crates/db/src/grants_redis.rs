@@ -131,9 +131,9 @@ signer_socket = "/run/agentgate/signer.sock"
         let cfg = GatewayConfig::from_toml(toml).expect("config must parse");
         let store = build_grant_store(&cfg).expect("store");
         let grant = Grant {
-            agent: "opencode".into(),
+            agent: "harnessA".into(),
             family: "docker restart".into(),
-            target_host: "node1".into(),
+            target_host: "machineA".into(),
         };
         let err = store
             .put(&grant, Duration::from_secs(60))

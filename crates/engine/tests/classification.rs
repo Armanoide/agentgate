@@ -263,9 +263,9 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown", "reboot", "kill"]
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA"]
 allowed_families = ["df", "docker restart"]
 "#;
 
@@ -296,8 +296,8 @@ fn classification_output_feeds_the_policy_matrix() {
     for (command, has_grant, expected) in cases {
         let got = classify(command);
         let decision = cfg.evaluate(&PolicyCheck {
-            agent: "opencode",
-            target_host: "node1",
+            agent: "harnessA",
+            target_host: "machineA",
             family: &got.family,
             command,
             level: got.level,
@@ -323,9 +323,9 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown"]
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA"]
 allowed_families = ["df", "docker ps"]
 "#;
     let cfg = GatewayConfig::from_toml(CONFIG_GRANT).expect("config must parse");
@@ -337,8 +337,8 @@ allowed_families = ["df", "docker ps"]
         let got = classify(command);
         assert_eq!(got.level, Level::L3, "{command} must be L3");
         let decision = cfg.evaluate(&PolicyCheck {
-            agent: "opencode",
-            target_host: "node1",
+            agent: "harnessA",
+            target_host: "machineA",
             family: &got.family,
             command,
             level: got.level,

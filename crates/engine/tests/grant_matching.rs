@@ -19,9 +19,9 @@ redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_TEST opencode"
-allowed_hosts = ["node1"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_TEST harnessA"
+allowed_hosts = ["machineA"]
 allowed_families = ["docker restart"]
 "#;
 
@@ -45,7 +45,7 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("opencode", "docker restart", "node1"),
+            &grant("harnessA", "docker restart", "machineA"),
             ttl_or_default(None),
         )
         .await
@@ -57,35 +57,41 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
     let cases: [(&str, &str, &str, &str, Option<Duration>); 7] = [
         (
             "exact scope",
-            "opencode",
+            "harnessA",
             "docker restart",
-            "node1",
+            "machineA",
             Some(Duration::from_secs(6600)),
         ),
-        ("other agent", "hermes", "docker restart", "node1", None),
         (
-            "other family",
-            "opencode",
-            "systemctl restart",
-            "node1",
+            "other agent",
+            "harnessB",
+            "docker restart",
+            "machineA",
             None,
         ),
-        ("other host", "opencode", "docker restart", "node2", None),
+        (
+            "other family",
+            "harnessA",
+            "systemctl restart",
+            "machineA",
+            None,
+        ),
+        ("other host", "harnessA", "docker restart", "machineB", None),
         (
             "all different",
-            "hermes",
+            "harnessB",
             "systemctl restart",
-            "node2",
+            "machineB",
             None,
         ),
         // Prefixes must not leak: a `docker restart` grant never covers
         // the bare family nor an extended one (kills starts_with matching).
-        ("shorter family", "opencode", "docker", "node1", None),
+        ("shorter family", "harnessA", "docker", "machineA", None),
         (
             "longer family",
-            "opencode",
+            "harnessA",
             "docker restart nginx",
-            "node1",
+            "machineA",
             None,
         ),
     ];
@@ -101,7 +107,7 @@ async fn expired_grant_is_not_covered() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("opencode", "docker restart", "node1"),
+            &grant("harnessA", "docker restart", "machineA"),
             Duration::from_secs(3600),
         )
         .await
@@ -110,7 +116,7 @@ async fn expired_grant_is_not_covered() {
     clock.advance(Duration::from_secs(3601));
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         None
@@ -125,14 +131,14 @@ async fn grant_covers_until_one_second_before_deadline_and_expires_at_it() {
     let (store, clock) = store_with_clock();
     let ttl = Duration::from_secs(60);
     store
-        .put(&grant("opencode", "docker restart", "node1"), ttl)
+        .put(&grant("harnessA", "docker restart", "machineA"), ttl)
         .await
         .unwrap();
 
     clock.advance(ttl - Duration::from_secs(1));
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         Some(Duration::from_secs(1)),
@@ -142,7 +148,7 @@ async fn grant_covers_until_one_second_before_deadline_and_expires_at_it() {
     clock.advance(Duration::from_secs(1));
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         None,
@@ -157,14 +163,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("opencode", "docker restart", "node1"),
+            &grant("harnessA", "docker restart", "machineA"),
             Duration::from_secs(60),
         )
         .await
         .unwrap();
     store
         .put(
-            &grant("hermes", "systemctl restart", "node2"),
+            &grant("harnessB", "systemctl restart", "machineB"),
             Duration::from_secs(120),
         )
         .await
@@ -172,14 +178,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
 
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         Some(Duration::from_secs(60))
     );
     assert_eq!(
         store
-            .check("hermes", "systemctl restart", "node2")
+            .check("harnessB", "systemctl restart", "machineB")
             .await
             .unwrap(),
         Some(Duration::from_secs(120))
@@ -187,14 +193,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
     // Cross-scope checks stay uncovered — a grant never leaks.
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node2")
+            .check("harnessA", "docker restart", "machineB")
             .await
             .unwrap(),
         None
     );
     assert_eq!(
         store
-            .check("hermes", "systemctl restart", "node1")
+            .check("harnessB", "systemctl restart", "machineA")
             .await
             .unwrap(),
         None
@@ -204,7 +210,7 @@ async fn parallel_grants_cover_only_their_own_scope() {
     clock.advance(Duration::from_secs(61));
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         None,
@@ -212,7 +218,7 @@ async fn parallel_grants_cover_only_their_own_scope() {
     );
     assert_eq!(
         store
-            .check("hermes", "systemctl restart", "node2")
+            .check("harnessB", "systemctl restart", "machineB")
             .await
             .unwrap(),
         Some(Duration::from_secs(59)),
@@ -227,7 +233,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("opencode", "docker restart", "node1"),
+            &grant("harnessA", "docker restart", "machineA"),
             ttl_or_default(None),
         )
         .await
@@ -235,7 +241,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
 
     // Initial check at submission time: covered → command starts.
     let initial_decision = store
-        .check("opencode", "docker restart", "node1")
+        .check("harnessA", "docker restart", "machineA")
         .await
         .unwrap();
     assert!(initial_decision.is_some());
@@ -246,7 +252,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
     // A new submission is refused…
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         None,
@@ -271,7 +277,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("opencode", "docker restart", "node1"),
+            &grant("harnessA", "docker restart", "machineA"),
             ttl_or_default(None),
         )
         .await
@@ -279,7 +285,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
 
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         Some(DEFAULT_GRANT_TTL)
@@ -288,7 +294,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
     clock.advance(DEFAULT_GRANT_TTL);
     assert_eq!(
         store
-            .check("opencode", "docker restart", "node1")
+            .check("harnessA", "docker restart", "machineA")
             .await
             .unwrap(),
         None,
@@ -307,15 +313,15 @@ async fn classified_family_flows_from_store_check_into_policy() {
 
     store
         .put(
-            &grant("opencode", &classified.family, "node1"),
+            &grant("harnessA", &classified.family, "machineA"),
             ttl_or_default(None),
         )
         .await
         .unwrap();
 
     let submission = |has_grant: bool| PolicyCheck {
-        agent: "opencode",
-        target_host: "node1",
+        agent: "harnessA",
+        target_host: "machineA",
         family: &classified.family,
         command: "docker restart nginx",
         level: Level::L3,
@@ -324,7 +330,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
     };
 
     let remaining = store
-        .check("opencode", &classified.family, "node1")
+        .check("harnessA", &classified.family, "machineA")
         .await
         .unwrap();
     assert_eq!(
@@ -334,7 +340,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
 
     clock.advance(DEFAULT_GRANT_TTL);
     let remaining = store
-        .check("opencode", &classified.family, "node1")
+        .check("harnessA", &classified.family, "machineA")
         .await
         .unwrap();
     assert_eq!(

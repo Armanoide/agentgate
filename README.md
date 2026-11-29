@@ -1,6 +1,6 @@
 # AgentGate
 
-SSH gateway for AI agents with human approval. Every agent (opencode, hermes, …) runs commands on the homelab through one Rust binary on node2: reads go straight through, writes wait for a human approval, and no agent ever holds a persistent secret.
+SSH gateway for AI agents with human approval. Every agent (harnessA, harnessB, …) runs commands on the homelab through one Rust binary on machineB: reads go straight through, writes wait for a human approval, and no agent ever holds a persistent secret.
 
 - Agent identity = OpenBao mTLS client certificate (per agent)
 - SSH access = throwaway certs signed on demand (10 min TTL, user `agent` only)

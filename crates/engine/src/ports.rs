@@ -59,14 +59,16 @@ pub trait ApprovalStore: Send + Sync {
     /// either way (exit 7 for both).
     async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError>;
 
-    /// The request currently open for (agent, family, host), if any.
-    /// The console and the CLI read it; the gateway never calls it.
+    /// The request currently open for (agent, family, host), if any — the
+    /// second element is `true` when its 5-minute window has lapsed: the
+    /// store answers expiry, the caller never compares clocks itself.
+    /// The gateway, the console and the CLI read it.
     async fn get(
         &self,
         agent: &str,
         family: &str,
         target_host: &str,
-    ) -> Result<Option<ApprovalRequest>, CoreError>;
+    ) -> Result<Option<(ApprovalRequest, bool)>, CoreError>;
 
     /// Delete the request for (agent, family, host) — called by the CLI
     /// after approval so a re-run cannot approve twice. Idempotent:

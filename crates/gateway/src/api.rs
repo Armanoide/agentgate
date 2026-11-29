@@ -192,6 +192,48 @@ async fn submit_command(
             }
         }
         Decision::ApprovalRequired => {
+            let pinned = pinned_host_key(&state.config.hosts, &req.cible).unwrap_or("");
+            // Stale / host-key-changed guard: the old request is journaled as
+            // its honest outcome and closed before the fresh pending flow.
+            // Journaling lives in engine::guard — this branch owns the delete
+            // policy and the honest error if it cannot close the stale ask.
+            let mut stale_delete_failed = false;
+            match state
+                .requests
+                .get(&agent, &classification.family, &req.cible)
+                .await
+            {
+                Ok(Some((old, expired))) => {
+                    match engine::guard::journal_stale(state.logs.as_ref(), &old, expired, pinned)
+                        .await
+                    {
+                        Ok(Some(_action)) => {
+                            if let Err(e) = state
+                                .requests
+                                .delete(&old.agent, &old.family, &old.target_host)
+                                .await
+                            {
+                                // not closed → no fresh pending flow: the client
+                                // would wait for an approval that cannot exist
+                                tracing::warn!(stage = "approval request", error = %e, "stale request delete failed");
+                                stale_delete_failed = true;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => return execution_error("journal", e),
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => return execution_error("approval request", e),
+            }
+            if stale_delete_failed {
+                return json_response(
+                    "error",
+                    None,
+                    Some("approval request failed to close stale request".to_string()),
+                    ExitCode::SshError.code(),
+                );
+            }
             // Journal first: every submission lands in the audit trail even
             // if the request store is down — the attempt is the auditable
             // event. A journaled pending row can outlive a request that never
@@ -214,6 +256,7 @@ async fn submit_command(
                 family: classification.family.clone(),
                 level: classification.level,
                 command_raw: req.commande.clone(),
+                host_key: pinned.to_string(),
             };
             match state.requests.create(&request, REQUEST_TTL).await {
                 Ok(_) => json_response("pending", None, None, decision.exit_code().code()),
@@ -289,7 +332,7 @@ async fn execute_granted(
         .await
     {
         Ok(signature) => signature,
-        Err(e) => {
+        Err(_) => {
             // The signer is the enforcement point: a refusal is a hard
             // refusal. The attempt is audited like any other denial — a
             // journal failure here must not hide the refusal.
@@ -305,7 +348,7 @@ async fn execute_granted(
             {
                 tracing::error!(stage = "journal", error = %journal_err, "audit row for signer denial failed");
             }
-            let raison = e.to_string();
+            let raison = "execution failed".to_string();
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(CommandResponse {

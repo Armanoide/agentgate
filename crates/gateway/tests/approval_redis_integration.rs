@@ -85,11 +85,12 @@ signer_socket = "/run/agentgate/signer.sock"
 
 fn request(command_raw: &str) -> ApprovalRequest {
     ApprovalRequest {
-        agent: "opencode".into(),
-        target_host: "node1".into(),
+        agent: "harnessA".into(),
+        target_host: "machineA".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: command_raw.into(),
+        host_key: "".into(),
     }
 }
 
@@ -135,72 +136,54 @@ async fn approval_request_lifecycle_against_sandbox() {
         .await
         .expect("connect");
     let stored: Option<String> = redis::cmd("GET")
-        .arg(request_key("opencode", "docker restart", "node1"))
+        .arg(request_key("harnessA", "docker restart", "machineA"))
         .query_async(&mut conn)
         .await
         .expect("GET");
     let payload = stored.expect("request must be visible in Redis");
     let json: serde_json::Value = serde_json::from_str(&payload).expect("payload is json");
-    assert_eq!(json["agent"], "opencode");
-    assert_eq!(json["target_host"], "node1");
+    assert_eq!(json["agent"], "harnessA");
+    assert_eq!(json["target_host"], "machineA");
     assert_eq!(json["family"], "docker restart");
     assert_eq!(json["level"], "L3");
     assert_eq!(json["command_raw"], "docker restart nginx");
+    assert_eq!(json["host_key"], "");
+    assert!(
+        json["expires_at"].as_u64().unwrap() > 0,
+        "the honest expiry must ride in the payload"
+    );
 
     // 3b. the same store reads the request back — the console/CLI path
-    let fetched = store
-        .get("opencode", "docker restart", "node1")
+    let (fetched, expired) = store
+        .get("harnessA", "docker restart", "machineA")
         .await
         .expect("get")
         .expect("request must read back");
-    assert_eq!(fetched.agent, "opencode");
-    assert_eq!(fetched.target_host, "node1");
+    assert!(!expired, "a fresh request is not expired");
+    assert_eq!(fetched.agent, "harnessA");
+    assert_eq!(fetched.target_host, "machineA");
     assert_eq!(fetched.family, "docker restart");
     assert_eq!(fetched.level, Level::L3);
     assert_eq!(fetched.command_raw, "docker restart nginx");
 
     let missing = store
-        .get("opencode", "systemctl restart", "node1")
+        .get("harnessA", "systemctl restart", "machineA")
         .await
         .expect("get");
     assert!(missing.is_none(), "unknown scope must read as None");
 
     // 3c. delete closes the request — and is idempotent
     store
-        .delete("opencode", "docker restart", "node1")
+        .delete("harnessA", "docker restart", "machineA")
         .await
         .expect("delete");
     let after = store
-        .get("opencode", "docker restart", "node1")
+        .get("harnessA", "docker restart", "machineA")
         .await
         .expect("get");
     assert!(after.is_none(), "deleted request must not be visible");
     store
-        .delete("opencode", "docker restart", "node1")
+        .delete("harnessA", "docker restart", "machineA")
         .await
         .expect("delete is idempotent");
-
-    // 4. a short TTL request expires on its own — a fresh scope re-creates
-    //    once the first one lapses (1s TTL, 2s wait — Redis kills the request
-    //    on its own either way)
-    let short = ApprovalRequest {
-        family: "systemctl restart".into(),
-        command_raw: "systemctl restart nginx".into(),
-        ..request("systemctl restart nginx")
-    };
-    assert!(
-        store
-            .create(&short, Duration::from_secs(1))
-            .await
-            .expect("create short-lived request"),
-        "first submission in its scope must create"
-    );
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(
-        store
-            .create(&short, Duration::from_secs(60))
-            .await
-            .expect("create after expiry"),
-        "an expired request must be re-creatable"
-    );
 }

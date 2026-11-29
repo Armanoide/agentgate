@@ -29,14 +29,14 @@ blacklist = ["shutdown", "reboot", "kill"]
 # Authorization matrix, one [[agents]] entry per agent (empty accepted).
 # Revocation = remove the entry and restart.
 [[agents]]
-name = "opencode"
-public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY opencode"
-allowed_hosts = ["node1", "node2"]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY harnessA"
+allowed_hosts = ["machineA", "machineB"]
 allowed_families = ["docker restart", "systemctl restart"]
 
 # Target hosts the gateway may ssh into, each pinned to one host key.
 # The gateway seeds this list into Postgres and prunes anything else, so
 # revoke a host by removing its entry and restarting.
 [[hosts]]
-host = "node2"
-host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY node2"
+host = "machineB"
+host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY machineB"

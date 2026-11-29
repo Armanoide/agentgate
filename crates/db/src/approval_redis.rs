@@ -1,5 +1,5 @@
 //! Redis adapter for the `ApprovalStore` port. The request is an ephemeral
-//! ask for Norbert's decision, visible to the console — same shape as a grant
+//! ask for the operator's decision, visible to the console — same shape as a grant
 //! (exact scope, native TTL) but it unlocks nothing and is never read by the
 //! execution path.
 
@@ -10,7 +10,12 @@ use engine::model::ApprovalRequest;
 use engine::ports::ApprovalStore;
 use engine::request::{decode_request, encode_request, request_key};
 use redis::AsyncConnectionConfig;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Safety TTL on the Redis key — the key lingers long past the honest 5-minute
+/// window (`expires_at` in the JSON) so expiry is judged from the payload,
+/// never from the key's native TTL.
+const SAFETY_TTL_SECS: u64 = 3600;
 
 pub struct RedisApprovalStore {
     client: redis::Client,
@@ -43,20 +48,24 @@ impl RedisApprovalStore {
 impl ApprovalStore for RedisApprovalStore {
     async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError> {
         let mut conn = self.connect().await?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let expires_at = now + ttl.as_secs();
         // NX: one open request per scope — a second submission is not a
         // duplicate. Nil means the key already existed; "OK" means created.
-        // EX is seconds — a sub-second ttl is rejected by redis and the
-        // request simply not land (fail-closed), which is correct here.
+        // The EX is a safety net only; the honest expiry rides in the payload.
         let created: Option<String> = redis::cmd("SET")
             .arg(request_key(
                 &request.agent,
                 &request.family,
                 &request.target_host,
             ))
-            .arg(encode_request(request))
+            .arg(encode_request(request, expires_at))
             .arg("NX")
             .arg("EX")
-            .arg(ttl.as_secs())
+            .arg(SAFETY_TTL_SECS)
             .query_async(&mut conn)
             .await
             .map_err(|e| CoreError::RequestStore(format!("redis SET: {e}")))?;
@@ -68,7 +77,7 @@ impl ApprovalStore for RedisApprovalStore {
         agent: &str,
         family: &str,
         target_host: &str,
-    ) -> Result<Option<ApprovalRequest>, CoreError> {
+    ) -> Result<Option<(ApprovalRequest, bool)>, CoreError> {
         let mut conn = self.connect().await?;
         let raw: Option<String> = redis::cmd("GET")
             .arg(request_key(agent, family, target_host))
@@ -77,7 +86,14 @@ impl ApprovalStore for RedisApprovalStore {
             .map_err(|e| CoreError::RequestStore(format!("redis GET: {e}")))?;
         match raw {
             None => Ok(None),
-            Some(value) => decode_request(&value).map(Some),
+            Some(value) => {
+                let (request, expires_at) = decode_request(&value)?;
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Ok(Some((request, now >= expires_at)))
+            }
         }
     }
 
@@ -105,11 +121,12 @@ mod tests {
 
     fn request() -> ApprovalRequest {
         ApprovalRequest {
-            agent: "opencode".into(),
-            target_host: "node1".into(),
+            agent: "harnessA".into(),
+            target_host: "machineA".into(),
             family: "docker restart".into(),
             level: Level::L3,
             command_raw: "docker restart nginx".into(),
+            host_key: "".into(),
         }
     }
 

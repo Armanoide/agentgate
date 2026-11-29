@@ -139,10 +139,10 @@ mod tests {
 
     fn request() -> SignatureRequest {
         SignatureRequest {
-            agent: "opencode".into(),
+            agent: "harnessA".into(),
             family: "docker restart".into(),
-            target_host: "node1".into(),
-            host_key: "ssh-ed25519 AAAA_TEST node1".into(),
+            target_host: "machineA".into(),
+            host_key: "ssh-ed25519 AAAA_TEST machineA".into(),
             command_raw: "docker restart nginx".into(),
         }
     }

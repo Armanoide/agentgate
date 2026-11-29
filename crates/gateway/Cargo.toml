@@ -3,10 +3,6 @@ name = "gateway"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "agentgate-gateway"
-path = "src/main.rs"
-
 [features]
 fake-backend = ["fakes"]
 

@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 #[tokio::test]
 async fn fake_creds_provider_returns_throwaway_creds() {
     let provider = FakeCredsProvider;
-    let (creds, ttl) = provider.get_ssh_creds("node1", "agent").await.unwrap();
+    let (creds, ttl) = provider.get_ssh_creds("machineA", "agent").await.unwrap();
     assert_eq!(creds.username, "agent");
     assert!(creds.certificate_pem.is_some());
     assert_eq!(ttl, Duration::from_secs(600));
@@ -26,37 +26,37 @@ async fn fake_creds_provider_returns_throwaway_creds() {
 async fn fake_grant_store_put_then_check_returns_remaining_ttl() {
     let store = FakeGrantStore::default();
     let grant = Grant {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        target_host: "node1".into(),
+        target_host: "machineA".into(),
     };
 
     assert!(store
-        .check("opencode", "docker restart", "node1")
+        .check("harnessA", "docker restart", "machineA")
         .await
         .unwrap()
         .is_none());
 
     store.put(&grant, Duration::from_secs(7200)).await.unwrap();
     let remaining = store
-        .check("opencode", "docker restart", "node1")
+        .check("harnessA", "docker restart", "machineA")
         .await
         .unwrap();
     assert!(remaining.is_some_and(|t| t > Duration::from_secs(7100)));
 
     // Other scopes are not covered.
     assert!(store
-        .check("hermes", "docker restart", "node1")
+        .check("harnessB", "docker restart", "machineA")
         .await
         .unwrap()
         .is_none());
     assert!(store
-        .check("opencode", "systemctl restart", "node1")
+        .check("harnessA", "systemctl restart", "machineA")
         .await
         .unwrap()
         .is_none());
     assert!(store
-        .check("opencode", "docker restart", "node2")
+        .check("harnessA", "docker restart", "machineB")
         .await
         .unwrap()
         .is_none());
@@ -67,8 +67,8 @@ async fn fake_log_store_appends_and_searches() {
     let store = FakeLogStore::default();
     let record = CommandRecord {
         ts: SystemTime::now(),
-        agent: "opencode".into(),
-        target_host: "node1".into(),
+        agent: "harnessA".into(),
+        target_host: "machineA".into(),
         level: Level::L3,
         family: "docker restart".into(),
         command_raw: "docker restart nginx".into(),
@@ -80,12 +80,12 @@ async fn fake_log_store_appends_and_searches() {
     store
         .append_decision(&DecisionRecord {
             ts: SystemTime::now(),
-            agent: "opencode".into(),
-            target_host: "node1".into(),
+            agent: "harnessA".into(),
+            target_host: "machineA".into(),
             family: "docker restart".into(),
             level: Level::L3,
             outcome: DecisionOutcome::Approved,
-            decided_by: "norbert".into(),
+            decided_by: "operatorA".into(),
             reason: None,
             grant_ttl: Some(Duration::from_secs(7200)),
         })
@@ -94,7 +94,7 @@ async fn fake_log_store_appends_and_searches() {
 
     let hits = store
         .search(&LogFilter {
-            agent: Some("opencode".into()),
+            agent: Some("harnessA".into()),
             level: Some(Level::L3),
             pattern: Some("nginx".into()),
             ..Default::default()
@@ -107,7 +107,7 @@ async fn fake_log_store_appends_and_searches() {
 
     let misses = store
         .search(&LogFilter {
-            agent: Some("hermes".into()),
+            agent: Some("harnessB".into()),
             ..Default::default()
         })
         .await
@@ -120,10 +120,10 @@ async fn fake_signer_client_returns_signature() {
     let client = FakeSignerClient;
     let sig = client
         .sign(&SignatureRequest {
-            agent: "opencode".into(),
+            agent: "harnessA".into(),
             family: "docker restart".into(),
-            target_host: "node1".into(),
-            host_key: "ssh-ed25519 AAAA_TEST node1".into(),
+            target_host: "machineA".into(),
+            host_key: "ssh-ed25519 AAAA_TEST machineA".into(),
             command_raw: "docker restart nginx".into(),
         })
         .await
@@ -137,8 +137,8 @@ async fn fake_target_executor_executes_without_ssh() {
     let out = executor
         .execute(
             &Command {
-                agent: "opencode".into(),
-                target_host: "node1".into(),
+                agent: "harnessA".into(),
+                target_host: "machineA".into(),
                 user: "agent".into(),
                 raw: "df -h".into(),
             },
@@ -160,9 +160,9 @@ async fn fake_target_executor_executes_without_ssh() {
 async fn fake_grant_store_re_put_overrides_previous_ttl() {
     let store = FakeGrantStore::default();
     let grant = Grant {
-        agent: "opencode".into(),
+        agent: "harnessA".into(),
         family: "docker restart".into(),
-        target_host: "node1".into(),
+        target_host: "machineA".into(),
     };
 
     store.put(&grant, Duration::from_secs(7200)).await.unwrap();
@@ -172,7 +172,7 @@ async fn fake_grant_store_re_put_overrides_previous_ttl() {
     // std::thread::sleep — core's dev-deps do not enable tokio's "time" feature.
     std::thread::sleep(Duration::from_millis(150));
     assert!(store
-        .check("opencode", "docker restart", "node1")
+        .check("harnessA", "docker restart", "machineA")
         .await
         .unwrap()
         .is_none());
@@ -182,21 +182,21 @@ async fn fake_grant_store_re_put_overrides_previous_ttl() {
 async fn fake_grant_store_expires_after_ttl() {
     let store = FakeGrantStore::default();
     let grant = Grant {
-        agent: "hermes".into(),
+        agent: "harnessB".into(),
         family: "systemctl restart".into(),
-        target_host: "node2".into(),
+        target_host: "machineB".into(),
     };
 
     store.put(&grant, Duration::from_millis(100)).await.unwrap();
     assert!(store
-        .check("hermes", "systemctl restart", "node2")
+        .check("harnessB", "systemctl restart", "machineB")
         .await
         .unwrap()
         .is_some());
 
     std::thread::sleep(Duration::from_millis(150));
     assert!(store
-        .check("hermes", "systemctl restart", "node2")
+        .check("harnessB", "systemctl restart", "machineB")
         .await
         .unwrap()
         .is_none());
@@ -204,11 +204,12 @@ async fn fake_grant_store_expires_after_ttl() {
 
 fn approval_request(family: &str) -> ApprovalRequest {
     ApprovalRequest {
-        agent: "opencode".into(),
-        target_host: "node1".into(),
+        agent: "harnessA".into(),
+        target_host: "machineA".into(),
         family: family.into(),
         level: Level::L3,
         command_raw: format!("{family} nginx"),
+        host_key: "".into(),
     }
 }
 
@@ -245,12 +246,43 @@ async fn fake_approval_store_expires_after_ttl() {
         .unwrap());
     // core's dev-deps do not enable tokio's "time" feature
     std::thread::sleep(Duration::from_millis(150));
-    assert!(store.requests().is_empty(), "expired request is gone");
-    // the scope may be re-created once the first one lapses
-    assert!(store
+    assert!(store.requests().is_empty(), "expired request is not live");
+    // NX parity: the lapsed request still occupies the key (safety window),
+    // so re-create refuses instead of overwriting it
+    assert!(!store
         .create(&request, Duration::from_secs(300))
         .await
         .unwrap());
+}
+
+#[tokio::test]
+async fn fake_approval_store_get_reports_expiry_without_pruning() {
+    let clock = std::sync::Arc::new(fakes::FakeClock::default());
+    let store = FakeApprovalStore::with_clock(clock.clone());
+    let request = approval_request("docker restart");
+    store
+        .create(&request, Duration::from_secs(300))
+        .await
+        .unwrap();
+
+    let (fetched, expired) = store
+        .get("harnessA", "docker restart", "machineA")
+        .await
+        .unwrap()
+        .expect("request must read back");
+    assert_eq!(fetched.family, "docker restart");
+    assert!(!expired, "fresh request is not expired");
+
+    clock.advance(Duration::from_secs(301));
+    let (fetched, expired) = store
+        .get("harnessA", "docker restart", "machineA")
+        .await
+        .unwrap()
+        .expect("request must read back");
+    assert_eq!(fetched.family, "docker restart");
+    assert!(expired, "the window has lapsed — the caller sees it");
+    // the stale entry stays visible — read neither prunes nor deletes it
+    assert_eq!(store.requests().len(), 0, "only live requests are listed");
 }
 
 #[tokio::test]
@@ -301,26 +333,26 @@ fn matched_raws(records: &[CommandRecord]) -> Vec<String> {
 async fn journal() -> FakeLogStore {
     let store = FakeLogStore::default();
     let rows = [
-        logged("opencode", "node1", Level::L1, "df", "df -h", 0),
+        logged("harnessA", "machineA", Level::L1, "df", "df -h", 0),
         logged(
-            "opencode",
-            "node2",
+            "harnessA",
+            "machineB",
             Level::L3,
             "docker restart",
             "docker restart nginx",
             60,
         ),
         logged(
-            "hermes",
-            "node1",
+            "harnessB",
+            "machineA",
             Level::L2,
             "cat",
             "cat /etc/app/.env",
             120,
         ),
         logged(
-            "hermes",
-            "node2",
+            "harnessB",
+            "machineB",
             Level::L3,
             "systemctl restart",
             "systemctl restart nginx",
@@ -353,7 +385,7 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "agent",
             LogFilter {
-                agent: Some("hermes".into()),
+                agent: Some("harnessB".into()),
                 ..Default::default()
             },
             vec!["cat /etc/app/.env", "systemctl restart nginx"],
@@ -361,7 +393,7 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "target_host",
             LogFilter {
-                target_host: Some("node1".into()),
+                target_host: Some("machineA".into()),
                 ..Default::default()
             },
             vec!["cat /etc/app/.env", "df -h"],
@@ -430,7 +462,7 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "agent + level",
             LogFilter {
-                agent: Some("opencode".into()),
+                agent: Some("harnessA".into()),
                 level: Some(Level::L3),
                 ..Default::default()
             },
@@ -439,8 +471,8 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "agent + target_host",
             LogFilter {
-                agent: Some("hermes".into()),
-                target_host: Some("node1".into()),
+                agent: Some("harnessB".into()),
+                target_host: Some("machineA".into()),
                 ..Default::default()
             },
             vec!["cat /etc/app/.env"],
@@ -448,7 +480,7 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "target_host + pattern",
             LogFilter {
-                target_host: Some("node2".into()),
+                target_host: Some("machineB".into()),
                 pattern: Some("systemctl".into()),
                 ..Default::default()
             },
@@ -457,8 +489,8 @@ async fn fake_log_store_search_applies_each_filter_and_combinations() {
         (
             "every filter at once",
             LogFilter {
-                agent: Some("opencode".into()),
-                target_host: Some("node1".into()),
+                agent: Some("harnessA".into()),
+                target_host: Some("machineA".into()),
                 level: Some(Level::L1),
                 pattern: Some("df".into()),
                 from: Some(at(0)),
