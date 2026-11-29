@@ -1,4 +1,4 @@
-//! Integration test against a throwaway OpenBao sandbox on the docker host
+//! Integration test against a throwaway OpenBao sandbox on the dind test daemon
 //! (mTLS listener, sign-only policy, SSH CA role — same shape as prod).
 //! Gated: runs only with AGENTGATE_BAO_INTEGRATION=1 so plain `cargo test`
 //! stays green on machines without docker access.
@@ -202,7 +202,7 @@ async fn openbao_sign_only_flow_against_sandbox() {
         dir: dir.clone(),
         name,
     };
-    let addr = format!("https://host.docker.internal:{port}");
+    let addr = format!("https://dind:{port}");
 
     // 1. Happy path: throwaway creds for `agent`, TTL read back from the signed cert.
     let provider = build_creds_provider(&config(&addr, &dir, 600)).expect("openbao provider");
@@ -319,7 +319,7 @@ async fn openbao_edge_cases_against_sandbox() {
         dir: dir.clone(),
         name,
     };
-    let addr = format!("https://host.docker.internal:{port}");
+    let addr = format!("https://dind:{port}");
     let provider = build_creds_provider(&config(&addr, &dir, 600)).expect("openbao provider");
 
     // 1. Truly throwaway: two consecutive calls must produce two
@@ -417,7 +417,7 @@ async fn openbao_ttl_capped_by_role_max_ttl_against_sandbox() {
         dir: dir.clone(),
         name,
     };
-    let addr = format!("https://host.docker.internal:{port}");
+    let addr = format!("https://dind:{port}");
 
     // A role whose max_ttl (300 s) caps below the ttl the provider requests
     // (600 s): the returned ttl must follow the signed cert, not the request.

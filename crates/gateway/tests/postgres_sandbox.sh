@@ -17,7 +17,7 @@ if [ "$CMD" = "down" ]; then
     exit 0
 fi
 
-NAME="agentgate-pg-$(date +%s)-$$-$RANDOM"
+NAME="agentgate-test-pg-$(date +%s)-$$-$RANDOM"
 # up failing after docker run would otherwise leave the container on the dind
 trap '[ $? -ne 0 ] && docker rm -f "$NAME" || true' EXIT
 

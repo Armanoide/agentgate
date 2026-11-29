@@ -405,6 +405,42 @@ async fn forbidden_l3_refuses_immediately_without_creating_a_request() {
 }
 
 #[tokio::test]
+async fn outside_write_list_refused_even_with_nearby_grant() {
+    // A write-list refusal must not be unlocked by a grant for a nearby family —
+    // the matrix rejects before the grant is consulted.
+    let pair = keypair();
+    let config = config_for_pinned("harnessA", &pair.public, &["machineA"], &["docker restart"]);
+    let harness = harness(config);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "harnessA".into(),
+                family: "docker stop".into(),
+                target_host: "machineA".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("systemctl stop nginx", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 6);
+    assert!(
+        harness.requests.requests().is_empty(),
+        "no request for a write-list-refusing command"
+    );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
 async fn grant_check_failure_fails_closed() {
     struct FailingGrantStore;
     #[async_trait::async_trait]

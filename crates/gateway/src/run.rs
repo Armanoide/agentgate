@@ -131,6 +131,62 @@ signer_socket = "/run/agentgate/signer.sock"
     }
 
     #[test]
+    fn alternative_config_loads_with_different_addresses() {
+        // The alternative config is pure TOML — moving the gateway needs no recompile.
+        let path = temp_config(
+            "machineB-alt",
+            r#"listen = "0.0.0.0:8443"
+bao_addr = "https://10.99.99.3:8200"
+postgres_addr = "10.99.99.3:5432"
+redis_addr = "10.99.99.3:6379"
+signer_socket = "/run/agentgate/signer.sock"
+
+[[hosts]]
+host = "machineB"
+host_key = "ssh-ed25519 AAAA_TEST machineB"
+"#,
+        );
+        let cfg = load_config(path.to_str().unwrap()).expect("alternative config must load");
+        assert_eq!(cfg.listen, "0.0.0.0:8443");
+        assert_eq!(cfg.bao_addr, "https://10.99.99.3:8200");
+        assert_eq!(cfg.postgres_addr, "10.99.99.3:5432");
+        assert_eq!(cfg.redis_addr, "10.99.99.3:6379");
+        assert_eq!(cfg.hosts.len(), 1);
+        assert_eq!(cfg.hosts[0].host, "machineB");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn gateway_holds_no_approval_key() {
+        // The gateway holds nothing that can authorize or sign — only the
+        // mTLS identity for the vault and its own TLS material, all as paths.
+        let path = format!(
+            "{}/../../config/gateway.example.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = fs::read_to_string(&path).expect("example config must exist");
+        for forbidden in [
+            "approval_key",
+            "sign_key",
+            "signing_key",
+            "private_key",
+            "-----BEGIN",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "example must not hold approval key material: {forbidden}"
+            );
+        }
+        let cfg = load_config(&path).expect("example config must load");
+        let key = cfg.bao_client_key.expect("bao client key path must be set");
+        assert!(
+            key.starts_with("/etc/agentgate/"),
+            "bao client key must be a path, not a value: {}",
+            key.display()
+        );
+    }
+
+    #[test]
     fn missing_config_file_is_an_error() {
         assert!(load_config("/nonexistent/agentgate.toml").is_err());
     }

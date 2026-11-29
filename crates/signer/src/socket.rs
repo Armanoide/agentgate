@@ -43,8 +43,6 @@ impl From<WireRequest> for SignatureRequest {
 /// Serve the signing socket forever. Boot order is fail-closed: a bad key
 /// file never reaches bind. Nothing but the socket path is ever logged.
 pub async fn run(config: SignerConfig) -> Result<(), CoreError> {
-    // socket born owner-only: the post-bind chmod happens too late to close the window
-    unsafe { libc::umask(0o177) };
     let key = Arc::new(load_signing_key(&config.key_path)?);
     match std::fs::remove_file(&config.socket_path) {
         Ok(()) => {}
@@ -56,7 +54,12 @@ pub async fn run(config: SignerConfig) -> Result<(), CoreError> {
             )))
         }
     }
-    let listener = tokio::net::UnixListener::bind(&config.socket_path)
+    // socket born owner-only: restore the umask right after the bind so the
+    // process-global side effect never outlives the bind itself
+    let prev_umask = unsafe { libc::umask(0o177) };
+    let bind_result = tokio::net::UnixListener::bind(&config.socket_path);
+    unsafe { libc::umask(prev_umask) };
+    let listener = bind_result
         .map_err(|e| CoreError::Signer(format!("bind {}: {e}", config.socket_path.display())))?;
     set_socket_permissions(&config.socket_path, config.socket_group.as_deref())?;
     println!("agentgate-signer serving {}", config.socket_path.display());

@@ -1,23 +1,36 @@
 #!/bin/bash
-# Throwaway OpenBao sandbox on the docker host, mirroring prod's mTLS listener
+# Throwaway OpenBao sandbox on the dind test daemon, mirroring prod's mTLS listener
 # (:3021 flags: client cert required + CA-verified). `up` prints KEY=VALUE for
-# the integration test; `down` removes container and dir — nothing survives.
+# the integration test; `down` removes container and volume — nothing survives.
 set -euo pipefail
+
+# dind daemon, not host docker — published ports are reachable as dind:<port>
+export DOCKER_HOST=tcp://dind:2375
 
 CMD="${1:?usage: openbao_sandbox.sh up|down <sandbox-dir> [container]}"
 SANDBOX="${2:?sandbox dir required}"
 
 if [ "$CMD" = "down" ]; then
-    ssh-host "docker rm -f ${3:?container name required}" >/dev/null 2>&1 || true
+    NAME="${3:?container name required}"
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker volume rm "$NAME" >/dev/null 2>&1 || true
     rm -rf "$SANDBOX"
     exit 0
 fi
 
-APP_MOUNT="$HOME/app"
-NAME="agentgate-bao-$(date +%s)-$$"
-# up failing after docker run would otherwise leave the container on the host
-trap '[ $? -ne 0 ] && ssh-host "docker rm -f $NAME" || true' EXIT
+NAME="agentgate-test-bao-$(date +%s)-$$"
+VOLUME="$NAME"
+# up failing after docker run would otherwise leave the container behind
+trap 'if [ $? -ne 0 ]; then
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -f "$NAME-helper" >/dev/null 2>&1 || true
+    if [ -n "${VOLUME:-}" ]; then docker volume rm "$VOLUME" >/dev/null 2>&1 || true; fi
+    rm -rf "$SANDBOX"
+fi' EXIT
 
+# The certs are generated locally (the test reads them back); the vault's
+# config + server material is copied into the dind container through a
+# throwaway helper — no host path is needed anywhere.
 mkdir -p "$SANDBOX"
 cd "$SANDBOX"
 
@@ -26,8 +39,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout ca.key -out ca.crt \
     -subj "/CN=agentgate-sandbox-ca" 2>/dev/null
 
 openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
-    -subj "/CN=host.docker.internal" 2>/dev/null
-printf 'subjectAltName=DNS:host.docker.internal,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > server.ext
+    -subj "/CN=dind" 2>/dev/null
+printf 'subjectAltName=DNS:dind,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > server.ext
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -days 1 -set_serial 1 \
     -extfile server.ext -out server.crt 2>/dev/null
 
@@ -39,7 +52,7 @@ openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -days 1 -set_serial 2 
     -extfile client.ext -out client.crt 2>/dev/null
 chmod 600 ca.key server.key client.key
 
-cat > openbao.hcl <<EOF
+cat > openbao.hcl <<HCL_EOF
 ui = false
 api_addr = "https://127.0.0.1:8200"
 cluster_addr = "https://127.0.0.1:8201"
@@ -51,33 +64,34 @@ listener "tcp" {
   tls_client_ca_file = "/openbao/sandbox/ca.crt"
   tls_require_and_verify_client_cert = true
 }
-EOF
-
-# The sandbox dir lives under the shared app mount — docker sees it on the host.
-HOST_APP=""
-for CID in $(ssh-host "docker ps --format '{{.Names}}'"); do
-    SRC=$(ssh-host "docker inspect $CID --format '{{range .Mounts}}{{if eq .Destination \"$APP_MOUNT\"}}{{.Source}}{{end}}{{end}}'")
-    if [ -n "$SRC" ]; then HOST_APP=$SRC; break; fi
-done
-[ -n "$HOST_APP" ] || { echo "cannot map $APP_MOUNT to a host path" >&2; exit 1; }
-HOST_SANDBOX="$HOST_APP${SANDBOX#"$APP_MOUNT"}"
+HCL_EOF
 
 TLS=(--cert "$SANDBOX/client.crt" --key "$SANDBOX/client.key" --cacert "$SANDBOX/ca.crt")
+
+# Helper container: vault files land in the named volume via docker cp
+# (the sandbox dir is local — the dind daemon never sees it).
+docker volume create "$VOLUME" >/dev/null
+docker run -d --name "$NAME-helper" -v "$VOLUME:/openbao/sandbox" --user 0 alpine:3 sh -c "sleep infinity" >/dev/null
+for f in openbao.hcl server.crt server.key ca.crt; do
+    docker cp "$SANDBOX/$f" "$NAME-helper:/openbao/sandbox/$f"
+done
+docker rm -f "$NAME-helper" >/dev/null
 
 # Default CMD of the image is `server -dev` (bind conflict) — override mandatory.
 RUN_OK=0
 for PORT in $(seq 18200 18204); do
-    if ssh-host "docker run -d --name $NAME --user 0 -e BAO_SKIP_DROP_ROOT=1 \
-        -v $HOST_SANDBOX:/openbao/sandbox \
-        -p 127.0.0.1:$PORT:8200 openbao/openbao:2.7 \
-        server -config=/openbao/sandbox/openbao.hcl" >/dev/null; then
+    if docker run -d --name "$NAME" --user 0 -e BAO_SKIP_DROP_ROOT=1 \
+        -v "$VOLUME:/openbao/sandbox" \
+        -p "$PORT:8200" openbao/openbao:2.7 \
+        server -config=/openbao/sandbox/openbao.hcl >/dev/null; then
         RUN_OK=1
         break
     fi
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
 done
-[ "$RUN_OK" = 1 ] || { echo "docker run failed on ports 18200-18204" >&2; exit 1; }
+[ "$RUN_OK" = 1 ] || { docker rm -f "$NAME" >/dev/null 2>&1 || true; echo "docker run failed on ports 18200-18204" >&2; exit 1; }
 
-ADDR="https://host.docker.internal:$PORT"
+ADDR="https://dind:$PORT"
 READY=0
 for _ in $(seq 1 60); do
     if curl -sf "${TLS[@]}" "$ADDR/v1/sys/seal-status" >/dev/null 2>&1; then READY=1; break; fi

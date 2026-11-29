@@ -19,7 +19,7 @@ fi
 
 PUBKEY="${3:?public key to trust required}"
 
-NAME="agentgate-ssh-$(date +%s)-$$-$RANDOM"
+NAME="agentgate-test-ssh-$(date +%s)-$$-$RANDOM"
 # up failing after docker run would otherwise leave the container on the dind
 trap '[ $? -ne 0 ] && docker rm -f "$NAME" || true' EXIT
 
