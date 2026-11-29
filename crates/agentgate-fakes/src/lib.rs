@@ -161,6 +161,17 @@ impl FakeApprovalStore {
             .map(|(_, request, _)| request.clone())
             .collect()
     }
+
+    /// Expired entries are dropped; the key is matched exactly.
+    fn prune_and_find(&self, key: &str) -> Option<ApprovalRequest> {
+        let now = self.clock.now();
+        let mut inner = self.inner.lock().unwrap();
+        inner.retain(|(_, _, deadline)| *deadline > now);
+        inner
+            .iter()
+            .find(|(existing, _, _)| existing == key)
+            .map(|(_, request, _)| request.clone())
+    }
 }
 
 #[async_trait]
@@ -175,6 +186,25 @@ impl ApprovalStore for FakeApprovalStore {
         }
         inner.push((key, request.clone(), now + ttl));
         Ok(true)
+    }
+
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<ApprovalRequest>, CoreError> {
+        let key = request_key(agent, family, target_host);
+        Ok(self.prune_and_find(&key))
+    }
+
+    async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError> {
+        let key = request_key(agent, family, target_host);
+        self.inner
+            .lock()
+            .unwrap()
+            .retain(|(existing, _, _)| existing != &key);
+        Ok(())
     }
 }
 

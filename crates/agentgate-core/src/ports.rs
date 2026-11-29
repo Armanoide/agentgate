@@ -58,6 +58,20 @@ pub trait ApprovalStore: Send + Sync {
     /// boolean is for callers and tests; the handler responds identically
     /// either way (exit 7 for both).
     async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError>;
+
+    /// The request currently open for (agent, family, host), if any.
+    /// The console and the CLI read it; the gateway never calls it.
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<ApprovalRequest>, CoreError>;
+
+    /// Delete the request for (agent, family, host) — called by the CLI
+    /// after approval so a re-run cannot approve twice. Idempotent:
+    /// deleting an already-gone request succeeds.
+    async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError>;
 }
 
 /// Port: Unix-socket client to `agentgate-signer`. The gateway holds no

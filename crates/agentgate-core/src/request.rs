@@ -2,6 +2,7 @@
 //! writes requests; the console reads them — the format is pinned here so
 //! both ends agree.
 
+use crate::error::CoreError;
 use crate::model::{ApprovalRequest, Level};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -24,6 +25,19 @@ struct RequestJson<'a> {
     family: &'a str,
     level: Level,
     command_raw: &'a str,
+}
+
+/// Parse a stored request back — fail-closed: anything malformed is an error.
+pub fn decode_request(value: &str) -> Result<ApprovalRequest, CoreError> {
+    let json: RequestJson = serde_json::from_str(value)
+        .map_err(|e| CoreError::RequestStore(format!("request json: {e}")))?;
+    Ok(ApprovalRequest {
+        agent: json.agent.to_string(),
+        target_host: json.target_host.to_string(),
+        family: json.family.to_string(),
+        level: json.level,
+        command_raw: json.command_raw.to_string(),
+    })
 }
 
 /// Compact JSON of the request (the console parses this).
@@ -64,6 +78,28 @@ mod tests {
             request_key("opencode", "docker restart", "node1"),
             "agentgate:request:opencode:docker restart:node1"
         );
+    }
+
+    #[test]
+    fn decode_roundtrip() {
+        let encoded = encode_request(&request());
+        let decoded = decode_request(&encoded).expect("valid json");
+        assert_eq!(decoded, request());
+    }
+
+    #[test]
+    fn decode_malformed_fails_closed() {
+        for bad in [
+            "",
+            "not json",
+            r#"{"agent":"a"}"#,
+            r#"{"agent":1,"target_host":"h","family":"f","level":"L3","command_raw":"c"}"#,
+        ] {
+            assert!(
+                matches!(decode_request(bad), Err(CoreError::RequestStore(_))),
+                "{bad:?} must be refused"
+            );
+        }
     }
 
     #[test]

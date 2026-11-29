@@ -147,6 +147,39 @@ async fn approval_request_lifecycle_against_sandbox() {
     assert_eq!(json["level"], "L3");
     assert_eq!(json["command_raw"], "docker restart nginx");
 
+    // 3b. the same store reads the request back — the console/CLI path
+    let fetched = store
+        .get("opencode", "docker restart", "node1")
+        .await
+        .expect("get")
+        .expect("request must read back");
+    assert_eq!(fetched.agent, "opencode");
+    assert_eq!(fetched.target_host, "node1");
+    assert_eq!(fetched.family, "docker restart");
+    assert_eq!(fetched.level, Level::L3);
+    assert_eq!(fetched.command_raw, "docker restart nginx");
+
+    let missing = store
+        .get("opencode", "systemctl restart", "node1")
+        .await
+        .expect("get");
+    assert!(missing.is_none(), "unknown scope must read as None");
+
+    // 3c. delete closes the request — and is idempotent
+    store
+        .delete("opencode", "docker restart", "node1")
+        .await
+        .expect("delete");
+    let after = store
+        .get("opencode", "docker restart", "node1")
+        .await
+        .expect("get");
+    assert!(after.is_none(), "deleted request must not be visible");
+    store
+        .delete("opencode", "docker restart", "node1")
+        .await
+        .expect("delete is idempotent");
+
     // 4. a short TTL request expires on its own — a fresh scope re-creates
     //    once the first one lapses (1s TTL, 2s wait — Redis kills the request
     //    on its own either way)

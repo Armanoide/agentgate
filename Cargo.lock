@@ -42,6 +42,14 @@ dependencies = [
 [[package]]
 name = "agentgate-cli"
 version = "0.1.0"
+dependencies = [
+ "agentgate-core",
+ "agentgate-fakes",
+ "agentgate-gateway",
+ "async-trait",
+ "tokio",
+ "tokio-postgres",
+]
 
 [[package]]
 name = "agentgate-core"

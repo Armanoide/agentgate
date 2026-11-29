@@ -3,4 +3,12 @@ name = "agentgate-cli"
 version.workspace = true
 edition.workspace = true
 
-# No dependencies yet — the stub is std-only.
+[dependencies]
+agentgate-core = { workspace = true }
+agentgate-gateway = { path = "../agentgate-gateway" }
+tokio = { workspace = true }
+
+[dev-dependencies]
+agentgate-fakes = { path = "../agentgate-fakes" }
+async-trait = { workspace = true }
+tokio-postgres = { workspace = true }

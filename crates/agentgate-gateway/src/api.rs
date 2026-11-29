@@ -7,10 +7,13 @@ use agentgate_core::classification::{classify, Classification};
 use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
 use agentgate_core::model::{
-    ApprovalRequest, Command, CommandRecord, CommandStatus, ExitCode, Level,
+    ApprovalRequest, Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord,
+    ExitCode, Level, SignatureRequest,
 };
 use agentgate_core::policy::{Decision, PolicyCheck, Refusal};
-use agentgate_core::ports::{ApprovalStore, CredsProvider, GrantStore, LogStore, TargetExecutor};
+use agentgate_core::ports::{
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+};
 use agentgate_core::redact::redact_secrets;
 use agentgate_core::request::REQUEST_TTL;
 use axum::{
@@ -23,7 +26,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Everything the handler needs: parsed config, registered keys and the
 /// ports. The `FakeLogStore` is shared via `Arc` so tests can read the
@@ -37,6 +40,7 @@ pub struct AppState {
     pub logs: Arc<dyn LogStore>,
     pub grants: Arc<dyn GrantStore>,
     pub requests: Arc<dyn ApprovalStore>,
+    pub signer: Arc<dyn SignerClient>,
 }
 
 /// Wire format — French field names as the contract documents.
@@ -45,7 +49,13 @@ struct CommandRequest {
     pub commande: String,
     pub cible: String,
     pub user: String,
+    /// Unix seconds embedded in the signed body — the freshness proof the
+    /// signature alone cannot carry (a captured pair replays otherwise).
+    pub ts: Option<u64>,
 }
+
+/// Acceptable clock skew / replay window for the signed `ts`.
+const AUTH_TIMESTAMP_WINDOW: u64 = 300;
 
 /// Response envelope: `statut` is the gateway outcome (executed/refused/pending/
 /// error); `code_retour` is the command outcome — target exit code when executed,
@@ -110,22 +120,58 @@ async fn submit_command(
         }
     };
 
+    let Some(signed_ts) = req.ts else {
+        return json_response(
+            "refused",
+            None,
+            Some("missing timestamp".into()),
+            ExitCode::Refused.code(),
+        );
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if now.abs_diff(signed_ts) > AUTH_TIMESTAMP_WINDOW {
+        return json_response(
+            "refused",
+            None,
+            Some("stale timestamp".into()),
+            ExitCode::Refused.code(),
+        );
+    }
+
     let classification = classify(&req.commande);
     // L1 never needs a grant. L2/L3 read the store: a Redis failure is
     // fail-closed — the command must not degrade to "no grant" silently.
-    let has_grant = if classification.level == Level::L1 {
-        false
+    let grant_ttl = if classification.level == Level::L1 {
+        None
     } else {
         match state
             .grants
             .check(&agent, &classification.family, &req.cible)
             .await
         {
-            Ok(Some(_)) => true,
-            Ok(None) => false,
-            Err(e) => return execution_error("grant check", e),
+            Ok(Some(ttl)) => Some(ttl),
+            Ok(None) => None,
+            Err(e) => {
+                if let Err(journal_err) = append_record(
+                    &state,
+                    &agent,
+                    &req,
+                    &classification,
+                    CommandStatus::Denied,
+                    None,
+                )
+                .await
+                {
+                    tracing::warn!(stage = "journal", error = %journal_err, "audit row for grant-check failure failed");
+                }
+                return execution_error("grant check", e);
+            }
         }
     };
+    let has_grant = grant_ttl.is_some();
     let decision = state.config.evaluate(&PolicyCheck {
         agent: &agent,
         target_host: &req.cible,
@@ -140,33 +186,9 @@ async fn submit_command(
     match &decision {
         Decision::Execute => {
             if classification.level == Level::L1 {
-                execute_and_journal(&state, &agent, &req, &classification).await
+                execute_and_journal(&state, &agent, &req, &classification, None).await
             } else {
-                // L2/L3 with a grant: the signer is not wired yet — the
-                // command must never execute without it. The refusal is
-                // audited like any other denial.
-                let denied = append_record(
-                    &state,
-                    &agent,
-                    &req,
-                    &classification,
-                    CommandStatus::Denied,
-                    None,
-                )
-                .await;
-                if let Err(e) = denied {
-                    return execution_error("journal", e);
-                }
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(CommandResponse {
-                        statut: "error",
-                        sortie: None,
-                        raison: Some("signer not wired".into()),
-                        code_retour: ExitCode::SshError.code(),
-                    }),
-                )
-                    .into_response()
+                execute_granted(&state, &agent, &req, &classification, grant_ttl).await
             }
         }
         Decision::ApprovalRequired => {
@@ -225,17 +247,139 @@ async fn submit_command(
     }
 }
 
+/// The signature is proof of the grant, never a wire payload — the target
+/// does not see it; the enforcement point is the signer itself.
+async fn execute_granted(
+    state: &AppState,
+    agent: &str,
+    req: &CommandRequest,
+    classification: &Classification,
+    grant_ttl: Option<std::time::Duration>,
+) -> Response {
+    let host_key = match pinned_host_key(&state.config.hosts, &req.cible) {
+        Some(key) => key.to_string(),
+        None => {
+            if let Err(journal_err) = append_record(
+                state,
+                agent,
+                req,
+                classification,
+                CommandStatus::Denied,
+                None,
+            )
+            .await
+            {
+                tracing::warn!(stage = "journal", error = %journal_err, "audit row for missing host pin failed");
+            }
+            return execution_error(
+                "signer",
+                CoreError::Config("no pinned host key for target".into()),
+            );
+        }
+    };
+    let signature = match state
+        .signer
+        .sign(&SignatureRequest {
+            agent: agent.to_string(),
+            family: classification.family.clone(),
+            target_host: req.cible.clone(),
+            host_key,
+            command_raw: req.commande.clone(),
+        })
+        .await
+    {
+        Ok(signature) => signature,
+        Err(e) => {
+            // The signer is the enforcement point: a refusal is a hard
+            // refusal. The attempt is audited like any other denial — a
+            // journal failure here must not hide the refusal.
+            if let Err(journal_err) = append_record(
+                state,
+                agent,
+                req,
+                classification,
+                CommandStatus::Denied,
+                None,
+            )
+            .await
+            {
+                tracing::error!(stage = "journal", error = %journal_err, "audit row for signer denial failed");
+            }
+            let raison = e.to_string();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(CommandResponse {
+                    statut: "error",
+                    sortie: None,
+                    raison: Some(raison),
+                    code_retour: ExitCode::SshError.code(),
+                }),
+            )
+                .into_response();
+        }
+    };
+    let _ = signature;
+    execute_and_journal(
+        state,
+        agent,
+        req,
+        classification,
+        Some(DecisionRecord {
+            ts: SystemTime::now(),
+            agent: agent.to_string(),
+            target_host: req.cible.clone(),
+            family: classification.family.clone(),
+            level: classification.level,
+            outcome: DecisionOutcome::AutoGrant,
+            decided_by: "auto_grant".to_string(),
+            reason: None,
+            grant_ttl,
+        }),
+    )
+    .await
+}
+
+/// The pinned host key for `target_host` ("host" or "host:port"). None when
+/// the host is absent from config — the caller refuses, since the signer
+/// binds its signature to the pinned key.
+fn pinned_host_key<'a>(
+    hosts: &'a [agentgate_core::config::HostConfig],
+    target_host: &str,
+) -> Option<&'a str> {
+    hosts
+        .iter()
+        .find(|h| h.host == target_host)
+        .map(|h| h.host_key.as_str())
+}
+
 /// Execute the L1 path and journal it. A journal failure is surfaced, never
 /// silently dropped — the audit trail is the point of the gateway.
+/// `decision` is the journaled decision row (L2/L3 auto-grant only).
 async fn execute_and_journal(
     state: &AppState,
     agent: &str,
     req: &CommandRequest,
     classification: &Classification,
+    decision: Option<DecisionRecord>,
 ) -> Response {
     let (creds, _ttl) = match state.creds.get_ssh_creds(&req.cible, &req.user).await {
         Ok(ok) => ok,
-        Err(e) => return execution_error("creds provider", e),
+        Err(e) => {
+            // failed before execution — the attempt is audited
+            if let Err(journal_err) = append_record(
+                state,
+                agent,
+                req,
+                classification,
+                CommandStatus::Denied,
+                None,
+            )
+            .await
+            {
+                tracing::warn!(stage = "journal", error = %journal_err, "audit row for creds failure failed");
+            }
+            return execution_error("creds provider", e);
+        }
     };
     let command = Command {
         agent: agent.to_string(),
@@ -245,7 +389,21 @@ async fn execute_and_journal(
     };
     let output = match state.targets.execute(&command, &creds).await {
         Ok(output) => output,
-        Err(e) => return execution_error("target executor", e),
+        Err(e) => {
+            if let Err(journal_err) = append_record(
+                state,
+                agent,
+                req,
+                classification,
+                CommandStatus::Denied,
+                None,
+            )
+            .await
+            {
+                tracing::warn!(stage = "journal", error = %journal_err, "audit row for executor failure failed");
+            }
+            return execution_error("target executor", e);
+        }
     };
     // shortcut: no sortie size cap, truncate when the real SSH executor lands
     let sortie = [output.stdout.as_str(), output.stderr.as_str()]
@@ -266,7 +424,14 @@ async fn execute_and_journal(
     )
     .await
     {
-        Ok(()) => json_response("executed", Some(sortie), None, exit_code),
+        Ok(()) => {
+            if let Some(record) = decision {
+                if let Err(e) = state.logs.append_decision(&record).await {
+                    return execution_error("journal", e);
+                }
+            }
+            json_response("executed", Some(sortie), None, exit_code)
+        }
         // shortcut: command ran but the agent sees "error" if journaling fails —
         // harmless for read-only L1, real once the LogStore is real
         Err(e) => execution_error("journal", e),

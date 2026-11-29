@@ -17,8 +17,17 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
-/// `hosts` is owned by config: the adapter seeds it into Postgres and prunes
-/// everything else, so a revoked host cannot survive in the DB.
+/// Global bound on one command — a streaming or stuck command must not
+/// pin the handler forever, whatever the inactivity window.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Cap per output stream — beyond it we stop appending and mark the stream
+/// truncated. Bounds the audit payload, not the agent's runtime.
+const MAX_STREAM_BYTES: usize = 1024 * 1024;
+
+/// `hosts` is owned by config: the adapter seeds it into Postgres. The
+/// prune is a boot-time operation — the adapter stays read-write on the
+/// seed only.
 const DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS hosts (
     host text PRIMARY KEY,
@@ -95,10 +104,10 @@ impl SshTargetExecutor {
                     .await
                     .map_err(|e| CoreError::Ssh(format!("hosts seed {}: {e}", host.host)))?;
                 }
-                let keep: Vec<&str> = self.hosts.iter().map(|h| h.host.as_str()).collect();
-                pg.execute("DELETE FROM hosts WHERE host != ALL($1::text[])", &[&keep])
-                    .await
-                    .map_err(|e| CoreError::Ssh(format!("hosts prune: {e}")))?;
+                // shortcut: no DELETE at runtime — the prune is a boot-time
+                // operation (wired with the real binary, ticket 19/21). An
+                // empty config would silently leave stale pins here until
+                // then, by design.
                 Ok(())
             })
             .await?;
@@ -144,6 +153,18 @@ impl client::Handler for PinnedServerKey {
     }
 }
 
+fn append_stream(stream: &mut String, data: &[u8], truncated: &mut bool) {
+    if stream.len() >= MAX_STREAM_BYTES {
+        return;
+    }
+    let take = data.len().min(MAX_STREAM_BYTES - stream.len());
+    stream.push_str(&String::from_utf8_lossy(&data[..take]));
+    if !*truncated && stream.len() >= MAX_STREAM_BYTES {
+        stream.push_str("[output truncated]");
+        *truncated = true;
+    }
+}
+
 async fn authenticate_and_exec(
     session: &mut Handle<PinnedServerKey>,
     command: &Command,
@@ -186,14 +207,15 @@ async fn authenticate_and_exec(
 
     let mut out = ExecOutput::default();
     let mut code: Option<i32> = None;
+    let mut truncated = false;
     loop {
         let Some(msg) = channel.wait().await else {
             break;
         };
         match msg {
-            ChannelMsg::Data { data } => out.stdout.push_str(&String::from_utf8_lossy(&data)),
+            ChannelMsg::Data { data } => append_stream(&mut out.stdout, &data, &mut truncated),
             ChannelMsg::ExtendedData { data, ext: 1 } => {
-                out.stderr.push_str(&String::from_utf8_lossy(&data))
+                append_stream(&mut out.stderr, &data, &mut truncated)
             }
             // cannot break here — data may still arrive after the exit status
             ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status as i32),
@@ -244,7 +266,18 @@ impl TargetExecutor for SshTargetExecutor {
         .map_err(|_| CoreError::Ssh(format!("connect {host}:{port}: timed out")))?
         .map_err(|e| CoreError::Ssh(format!("connect {host}:{port}: {e}")))?;
 
-        let outcome = authenticate_and_exec(&mut session, command, creds).await;
+        let outcome = match tokio::time::timeout(
+            COMMAND_TIMEOUT,
+            authenticate_and_exec(&mut session, command, creds),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(CoreError::Ssh(format!(
+                "command timed out after {}s",
+                COMMAND_TIMEOUT.as_secs()
+            ))),
+        };
         // always disconnect; failure is moot — dropping the handle closes too
         let _ = session
             .disconnect(Disconnect::ByApplication, "gateway", "English")
@@ -364,6 +397,23 @@ signer_socket = "/run/agentgate/signer.sock"
                 .expect("no error"),
             "host certificates must be refused"
         );
+    }
+
+    #[test]
+    fn append_stream_caps_output_and_marks_truncated() {
+        let mut stream = String::new();
+        let mut truncated = false;
+        let chunk = vec![b'a'; MAX_STREAM_BYTES - 10];
+        append_stream(&mut stream, &chunk, &mut truncated);
+        assert!(!truncated);
+        append_stream(&mut stream, &[b'b'; 100], &mut truncated);
+        assert!(truncated, "cap reached marks the stream truncated");
+        assert!(stream.ends_with("[output truncated]"));
+        assert!(stream.len() <= MAX_STREAM_BYTES + "[output truncated]".len());
+        // further data is dropped, the marker is not duplicated
+        let before = stream.len();
+        append_stream(&mut stream, &[b'c'; 100], &mut truncated);
+        assert_eq!(stream.len(), before);
     }
 
     #[tokio::test]

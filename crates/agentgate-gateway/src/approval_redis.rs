@@ -7,7 +7,7 @@ use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
 use agentgate_core::model::ApprovalRequest;
 use agentgate_core::ports::ApprovalStore;
-use agentgate_core::request::{encode_request, request_key};
+use agentgate_core::request::{decode_request, encode_request, request_key};
 use async_trait::async_trait;
 use redis::AsyncConnectionConfig;
 use std::time::Duration;
@@ -61,6 +61,35 @@ impl ApprovalStore for RedisApprovalStore {
             .await
             .map_err(|e| CoreError::RequestStore(format!("redis SET: {e}")))?;
         Ok(created.is_some())
+    }
+
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<ApprovalRequest>, CoreError> {
+        let mut conn = self.connect().await?;
+        let raw: Option<String> = redis::cmd("GET")
+            .arg(request_key(agent, family, target_host))
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| CoreError::RequestStore(format!("redis GET: {e}")))?;
+        match raw {
+            None => Ok(None),
+            Some(value) => decode_request(&value).map(Some),
+        }
+    }
+
+    async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError> {
+        let mut conn = self.connect().await?;
+        // DEL returns the number of keys removed — 0 is the idempotent case.
+        redis::cmd("DEL")
+            .arg(request_key(agent, family, target_host))
+            .query_async::<()>(&mut conn)
+            .await
+            .map_err(|e| CoreError::RequestStore(format!("redis DEL: {e}")))?;
+        Ok(())
     }
 }
 

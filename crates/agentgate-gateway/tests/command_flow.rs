@@ -3,10 +3,13 @@
 
 use agentgate_core::config::GatewayConfig;
 use agentgate_core::error::CoreError;
-use agentgate_core::model::{Command, CommandStatus, ExecOutput, Grant, SshCreds};
-use agentgate_core::ports::{GrantStore, TargetExecutor};
+use agentgate_core::model::{
+    Command, CommandStatus, DecisionOutcome, ExecOutput, Grant, SignatureRequest, SshCreds,
+};
+use agentgate_core::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
 use agentgate_fakes::{
-    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeTargetExecutor,
+    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
+    FakeTargetExecutor,
 };
 use agentgate_gateway::api::{router, AppState};
 use agentgate_gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
@@ -16,7 +19,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
 struct KeyPair {
@@ -63,6 +66,16 @@ allowed_families = [{families}]
 "#
     );
     GatewayConfig::from_toml(&toml).expect("config must parse")
+}
+
+/// Config like `config_for`, with the pinned host key for `node1`.
+fn config_for_pinned(name: &str, public: &str, hosts: &[&str], families: &[&str]) -> GatewayConfig {
+    let mut config = config_for(name, public, hosts, families);
+    config.hosts.push(agentgate_core::config::HostConfig {
+        host: "node1".into(),
+        host_key: "ssh-ed25519 AAAA_PINNED node1".into(),
+    });
+    config
 }
 
 /// Config registering several agents, all authorized on node1 for `df`.
@@ -112,6 +125,7 @@ fn harness_with_grants(config: GatewayConfig, grants: Arc<dyn GrantStore>) -> Ha
         logs: logs.clone(),
         grants,
         requests: requests.clone(),
+        signer: Arc::new(FakeSignerClient),
     };
     Harness {
         state,
@@ -147,7 +161,18 @@ async fn post(
 }
 
 fn request_body(commande: &str, cible: &str, user: &str) -> String {
-    format!("{{\"commande\":\"{commande}\",\"cible\":\"{cible}\",\"user\":\"{user}\"}}")
+    request_body_with_ts(commande, cible, user, current_ts())
+}
+
+fn request_body_with_ts(commande: &str, cible: &str, user: &str, ts: u64) -> String {
+    format!("{{\"commande\":\"{commande}\",\"cible\":\"{cible}\",\"user\":\"{user}\",\"ts\":{ts}}}")
+}
+
+fn current_ts() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 #[tokio::test]
@@ -395,15 +420,208 @@ async fn grant_check_failure_fails_closed() {
         harness.requests.requests().is_empty(),
         "no request on fail-closed"
     );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "the attempt is audited");
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
+async fn granted_l3_executes_and_journals_auto_grant() {
+    let pair = keypair();
+    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let harness = harness(config);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("docker restart nginx", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "executed");
     assert!(
-        harness.logs.commands().is_empty(),
-        "nothing journaled on fail-closed"
+        json["sortie"].as_str().unwrap().contains("fake-exec"),
+        "the granted command ran: {json}"
+    );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "one command row");
+    assert_eq!(rows[0].status, CommandStatus::Executed);
+    assert_eq!(rows[0].agent, "opencode");
+    assert_eq!(rows[0].family, "docker restart");
+    assert_eq!(rows[0].command_raw, "docker restart nginx");
+    let decisions = harness.logs.decisions();
+    assert_eq!(decisions.len(), 1, "one decision row");
+    assert_eq!(decisions[0].outcome, DecisionOutcome::AutoGrant);
+    assert_eq!(decisions[0].decided_by, "auto_grant");
+    assert_eq!(decisions[0].agent, "opencode");
+    assert_eq!(decisions[0].family, "docker restart");
+    assert!(
+        decisions[0].grant_ttl.is_some(),
+        "the auto_grant decision carries the grant's remaining TTL"
     );
 }
 
 #[tokio::test]
-async fn granted_l3_never_executes_without_the_signer() {
+async fn granted_l3_signer_refusal_denies_and_executes_nothing() {
+    struct FailingSigner;
+
+    #[async_trait::async_trait]
+    impl SignerClient for FailingSigner {
+        async fn sign(&self, _request: &SignatureRequest) -> Result<Vec<u8>, CoreError> {
+            Err(CoreError::Signer("refused: grant mismatch".into()))
+        }
+    }
+
     let pair = keypair();
+    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let mut harness = harness(config);
+    harness.state.signer = Arc::new(FailingSigner);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("docker restart nginx", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    // hard refusal, never executed — the signer is the enforcement point
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+    assert!(
+        json["raison"].as_str().unwrap().contains("grant mismatch"),
+        "the signer reason is reported: {json}"
+    );
+    assert!(
+        json.get("sortie").is_none(),
+        "no output without execution: {json}"
+    );
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "the refusal is audited");
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
+async fn granted_l3_decision_journal_failure_reports_error() {
+    struct DecisionFailingLogs;
+
+    #[async_trait::async_trait]
+    impl LogStore for DecisionFailingLogs {
+        async fn append_command(
+            &self,
+            _record: &agentgate_core::model::CommandRecord,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn append_decision(
+            &self,
+            _record: &agentgate_core::model::DecisionRecord,
+        ) -> Result<(), CoreError> {
+            Err(CoreError::LogStore("postgres down".into()))
+        }
+        async fn search(
+            &self,
+            _filter: &agentgate_core::model::LogFilter,
+        ) -> Result<Vec<agentgate_core::model::CommandRecord>, CoreError> {
+            Ok(vec![])
+        }
+    }
+
+    let pair = keypair();
+    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let mut harness = harness(config);
+    harness.state.logs = Arc::new(DecisionFailingLogs);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("docker restart nginx", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    // the command ran but the decision could not be journaled — honest 9
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+}
+
+#[tokio::test]
+async fn granted_l3_creds_failure_returns_500() {
+    struct FailingCreds;
+
+    #[async_trait::async_trait]
+    impl CredsProvider for FailingCreds {
+        async fn get_ssh_creds(
+            &self,
+            _target_host: &str,
+            _user: &str,
+        ) -> Result<(SshCreds, Duration), CoreError> {
+            Err(CoreError::Creds("openbao unreachable".into()))
+        }
+    }
+
+    let pair = keypair();
+    let config = config_for_pinned("opencode", &pair.public, &["node1"], &["docker restart"]);
+    let mut harness = harness(config);
+    harness.state.creds = Arc::new(FailingCreds);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("docker restart nginx", "node1", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+    assert!(
+        json.get("sortie").is_none(),
+        "no output without execution: {json}"
+    );
+}
+
+#[tokio::test]
+async fn granted_l3_without_pinned_host_refuses_before_the_signer() {
+    let pair = keypair();
+    // no pinned host key in config — the signer refuses to bind
     let config = config_for("opencode", &pair.public, &["node1"], &["docker restart"]);
     let harness = harness(config);
     harness
@@ -421,27 +639,14 @@ async fn granted_l3_never_executes_without_the_signer() {
     let body = request_body("docker restart nginx", "node1", "agent");
     let sig = sign(&pair.key, body.as_bytes());
 
-    let (_, json) = post(&harness, &body, Some(&sig)).await;
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
 
-    // the grant is valid — the policy says execute, the handler must refuse
-    // rather than execute without a signer signature
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(json["statut"], "error");
     assert_eq!(json["code_retour"], 9);
-    assert_eq!(json["raison"], "signer not wired");
-    assert!(
-        json.get("sortie").is_none(),
-        "no output without execution: {json}"
-    );
-    assert!(
-        harness.requests.requests().is_empty(),
-        "a granted command is not pending"
-    );
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1, "the refusal is audited");
     assert_eq!(rows[0].status, CommandStatus::Denied);
-    assert_eq!(rows[0].agent, "opencode");
-    assert_eq!(rows[0].family, "docker restart");
-    assert_eq!(rows[0].command_raw, "docker restart nginx");
 }
 
 #[tokio::test]
@@ -656,7 +861,7 @@ async fn revoked_key_removed_from_config_is_refused_end_to_end() {
 }
 
 #[tokio::test]
-async fn executor_error_returns_500_error_shape_without_journaling() {
+async fn executor_error_journals_denied_and_returns_500_error_shape() {
     struct FailingExecutor;
     #[async_trait::async_trait]
     impl TargetExecutor for FailingExecutor {
@@ -682,6 +887,82 @@ async fn executor_error_returns_500_error_shape_without_journaling() {
     assert_eq!(json["statut"], "error");
     assert_eq!(json["raison"], "execution failed");
     assert_eq!(json["code_retour"], 9);
-    // the journal append happens only after a successful execution
-    assert!(harness.logs.commands().is_empty());
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "a failed execution is audited");
+    assert_eq!(rows[0].status, CommandStatus::Denied);
+}
+
+#[tokio::test]
+async fn stale_timestamp_is_refused() {
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let harness = harness(config);
+    let body = request_body_with_ts("df -h", "node1", "agent", current_ts() - 600);
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 6);
+    assert!(harness.logs.commands().is_empty(), "nothing executed");
+}
+
+#[tokio::test]
+async fn missing_timestamp_is_refused() {
+    let pair = keypair();
+    let config = config_for("opencode", &pair.public, &["node1"], &["df"]);
+    let harness = harness(config);
+    let body = r#"{"commande":"df -h","cible":"node1","user":"agent"}"#.to_string();
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 6);
+}
+
+#[tokio::test]
+async fn host_pin_matches_full_strings_only() {
+    let pair = keypair();
+    // allowed on node1:2222, pinned only on "node1" — a partial match must not
+    // bind the signer to node1's key for a different target string
+    let mut config = config_for(
+        "opencode",
+        &pair.public,
+        &["node1:2222"],
+        &["docker restart"],
+    );
+    config.hosts.push(agentgate_core::config::HostConfig {
+        host: "node1".into(),
+        host_key: "ssh-ed25519 AAAA_PINNED node1".into(),
+    });
+    let harness = harness(config);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "opencode".into(),
+                family: "docker restart".into(),
+                target_host: "node1:2222".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    // the grant covers "node1:2222" exactly — honored — but the pin in
+    // config is "node1": the signer must bind to the exact target's key.
+    // A different string must not fall back to another host's pin.
+    let body = request_body("docker restart nginx", "node1:2222", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json["statut"], "error");
+    assert_eq!(json["code_retour"], 9);
+    let rows = harness.logs.commands();
+    assert_eq!(rows.len(), 1, "the refusal is audited");
+    assert_eq!(rows[0].status, CommandStatus::Denied);
 }
