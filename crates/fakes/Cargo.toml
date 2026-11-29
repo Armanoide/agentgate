@@ -1,0 +1,8 @@
+[package]
+name = "fakes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+engine = { workspace = true }
+async-trait = { workspace = true }

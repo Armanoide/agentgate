@@ -1,0 +1,40 @@
+[package]
+name = "gateway"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "agentgate-gateway"
+path = "src/main.rs"
+
+[features]
+fake-backend = ["fakes"]
+
+[dependencies]
+engine = { workspace = true }
+db = { path = "../db" }
+fakes = { path = "../fakes", optional = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+axum-server = { workspace = true, features = ["tls-rustls-ring"] }
+base64 = { workspace = true }
+rand_core = { workspace = true }
+reqwest = { workspace = true }
+russh = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ssh-key = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+fakes = { path = "../fakes" }
+signer = { path = "../signer" }
+signature = { workspace = true }
+tower = { workspace = true }
+chrono = { workspace = true }
+redis = { workspace = true }
+tokio-postgres = { workspace = true }
+uuid = { workspace = true }

@@ -1,0 +1,18 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "agentgate-cli"
+path = "src/main.rs"
+
+[dependencies]
+engine = { workspace = true }
+db = { path = "../db" }
+tokio = { workspace = true }
+
+[dev-dependencies]
+fakes = { workspace = true }
+async-trait = { workspace = true }
+tokio-postgres = { workspace = true }

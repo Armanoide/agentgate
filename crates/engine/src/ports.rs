@@ -1,0 +1,90 @@
+//! The six ports (I/O boundaries). Adapters live in the binary crates;
+//! tests run against the in-memory fakes in the fakes crate.
+
+use crate::error::CoreError;
+use crate::model::{
+    ApprovalRequest, Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter,
+    SignatureRequest, SshCreds,
+};
+use async_trait::async_trait;
+use std::time::Duration;
+
+/// Port: SSH credential retrieval (OpenBao / local / Bitwarden / Infisical).
+#[async_trait]
+pub trait CredsProvider: Send + Sync {
+    /// Obtain SSH creds for (target, user) and their remaining TTL.
+    async fn get_ssh_creds(
+        &self,
+        target_host: &str,
+        user: &str,
+    ) -> Result<(SshCreds, Duration), CoreError>;
+}
+
+/// Port: grant storage (Redis adapter, native TTL).
+#[async_trait]
+pub trait GrantStore: Send + Sync {
+    /// Store a grant for (agent, family, host) with the given TTL.
+    async fn put(&self, grant: &Grant, ttl: Duration) -> Result<(), CoreError>;
+
+    /// Remaining TTL of a valid grant, `None` if absent or expired.
+    async fn check(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<Duration>, CoreError>;
+}
+
+/// Port: journal storage (Postgres 16 adapter, hash chain).
+#[async_trait]
+pub trait LogStore: Send + Sync {
+    /// Append one command row.
+    async fn append_command(&self, record: &CommandRecord) -> Result<(), CoreError>;
+
+    /// Append one decision row.
+    async fn append_decision(&self, record: &DecisionRecord) -> Result<(), CoreError>;
+
+    /// Search command rows by filter.
+    async fn search(&self, filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError>;
+}
+
+/// Port: approval-request storage (Redis adapter, native TTL). The request
+/// is an ephemeral ask — it unlocks nothing and expires on its own.
+#[async_trait]
+pub trait ApprovalStore: Send + Sync {
+    /// Create a request for (agent, family, host) with the given TTL.
+    /// Returns `true` when created, `false` when a request is already open
+    /// for the same scope — a second submission is not a duplicate. The
+    /// boolean is for callers and tests; the handler responds identically
+    /// either way (exit 7 for both).
+    async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError>;
+
+    /// The request currently open for (agent, family, host), if any.
+    /// The console and the CLI read it; the gateway never calls it.
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<ApprovalRequest>, CoreError>;
+
+    /// Delete the request for (agent, family, host) — called by the CLI
+    /// after approval so a re-run cannot approve twice. Idempotent:
+    /// deleting an already-gone request succeeds.
+    async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError>;
+}
+
+/// Port: Unix-socket client to `agentgate-signer`. The gateway holds no
+/// approval key — it can only ask.
+#[async_trait]
+pub trait SignerClient: Send + Sync {
+    /// Ask the signer to sign a request; refused without a valid grant.
+    async fn sign(&self, request: &SignatureRequest) -> Result<Vec<u8>, CoreError>;
+}
+
+/// Port: SSH execution on the target as user `agent`.
+#[async_trait]
+pub trait TargetExecutor: Send + Sync {
+    /// Execute the command on the target with the given throwaway creds.
+    async fn execute(&self, command: &Command, creds: &SshCreds) -> Result<ExecOutput, CoreError>;
+}

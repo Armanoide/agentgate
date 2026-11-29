@@ -1,11 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/agentgate-core",
-    "crates/agentgate-gateway",
-    "crates/agentgate-signer",
-    "crates/agentgate-cli",
-    "crates/agentgate-fakes",
+    "crates/engine",
+    "crates/gateway",
+    "crates/db",
+    "crates/signer",
+    "crates/cli",
+    "crates/fakes",
 ]
 
 [workspace.package]
@@ -14,8 +15,8 @@ edition = "2021"
 rust-version = "1.89"
 
 [workspace.dependencies]
-agentgate-core = { path = "crates/agentgate-core" }
-agentgate-fakes = { path = "crates/agentgate-fakes" }
+engine = { path = "crates/engine" }
+fakes = { path = "crates/fakes" }
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
