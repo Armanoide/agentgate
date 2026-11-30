@@ -8,6 +8,7 @@ pub mod api;
 pub mod auth;
 pub mod creds_openbao;
 pub mod error;
+pub mod jobs;
 pub mod run;
 pub mod signer_client;
 pub mod targets_ssh;

@@ -181,6 +181,22 @@ mod tests {
             ) -> Result<Vec<engine::model::CommandRecord>, engine::error::CoreError> {
                 Ok(vec![])
             }
+            async fn chain_commands(
+                &self,
+            ) -> Result<
+                Vec<engine::hash_chain::ChainEntry<engine::model::CommandRecord>>,
+                engine::error::CoreError,
+            > {
+                Ok(vec![])
+            }
+            async fn chain_decisions(
+                &self,
+            ) -> Result<
+                Vec<engine::hash_chain::ChainEntry<engine::model::DecisionRecord>>,
+                engine::error::CoreError,
+            > {
+                Ok(vec![])
+            }
         }
 
         let approvals = FakeApprovalStore::default();

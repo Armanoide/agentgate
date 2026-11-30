@@ -7,12 +7,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use engine::config::GatewayConfig;
 use engine::error::CoreError;
-use engine::hash_chain::{row_hash, Canonical, GENESIS_HASH};
+use engine::hash_chain::{row_hash, Canonical, ChainEntry, GENESIS_HASH};
 use engine::model::{
     CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Level, LogFilter,
 };
 use engine::ports::LogStore;
-use std::time::SystemTime;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, SystemTime};
 use tokio::sync::OnceCell;
 use tokio_postgres::{NoTls, Row};
 use uuid::Uuid;
@@ -275,6 +276,83 @@ impl LogStore for PostgresLogStore {
             .map_err(|e| CoreError::LogStore(format!("search: {e}")))?;
         rows.iter().map(command_from_row).collect()
     }
+
+    async fn chain_commands(&self) -> Result<Vec<ChainEntry<CommandRecord>>, CoreError> {
+        self.ensure_schema().await?;
+        let sql = "SELECT id, ts, agent, target_host, level, family, command_raw, status, exit_code, decision_id, prev_hash, hash FROM commands ORDER BY id ASC";
+        let rows = self
+            .connect()
+            .await?
+            .query(sql, &[])
+            .await
+            .map_err(|e| CoreError::LogStore(format!("chain_commands: {e}")))?;
+        let entries: Result<Vec<ChainEntry<CommandRecord>>, CoreError> =
+            rows.iter().map(command_chain_from_row).collect();
+        Ok(order_by_linkage(entries?))
+    }
+
+    async fn chain_decisions(&self) -> Result<Vec<ChainEntry<DecisionRecord>>, CoreError> {
+        self.ensure_schema().await?;
+        let sql = "SELECT id, ts, agent, target_host, family, level, outcome, decided_by, reason, grant_ttl_seconds, prev_hash, hash FROM decisions ORDER BY id ASC";
+        let rows = self
+            .connect()
+            .await?
+            .query(sql, &[])
+            .await
+            .map_err(|e| CoreError::LogStore(format!("chain_decisions: {e}")))?;
+        let entries: Result<Vec<ChainEntry<DecisionRecord>>, CoreError> =
+            rows.iter().map(decision_chain_from_row).collect();
+        Ok(order_by_linkage(entries?))
+    }
+}
+
+/// Order chained rows by linkage — the tip (row no other row points to), walk
+/// prev_hash back to genesis, then reverse to genesis-first. A broken chain
+/// stops the walk at the missing link; rows the walk never reaches (forked or
+/// disconnected) are appended in id order so `Chain::verify` reports them.
+/// Never panics, never hangs.
+fn order_by_linkage<T: Clone>(entries: Vec<ChainEntry<T>>) -> Vec<ChainEntry<T>> {
+    if entries.is_empty() {
+        return entries;
+    }
+    let by_hash: HashMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.hash.as_str(), i))
+        .collect();
+    let referenced: HashSet<&str> = entries.iter().map(|e| e.prev_hash.as_str()).collect();
+    let Some(tip) = entries
+        .iter()
+        .position(|e| !referenced.contains(e.hash.as_str()))
+    else {
+        // every row is referenced (a cycle): keep the id order and let
+        // verify() report the broken chain.
+        return entries;
+    };
+    let mut walk = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut current = entries[tip].hash.as_str();
+    loop {
+        if !seen.insert(current) {
+            break;
+        }
+        let Some(&i) = by_hash.get(current) else {
+            break;
+        };
+        walk.push(i);
+        if entries[i].prev_hash == GENESIS_HASH {
+            break;
+        }
+        current = entries[i].prev_hash.as_str();
+    }
+    let reachable: HashSet<usize> = walk.iter().copied().collect();
+    let mut out: Vec<ChainEntry<T>> = walk.iter().rev().map(|&i| entries[i].clone()).collect();
+    for (i, entry) in entries.into_iter().enumerate() {
+        if !reachable.contains(&i) {
+            out.push(entry);
+        }
+    }
+    out
 }
 
 fn command_from_row(row: &Row) -> Result<CommandRecord, CoreError> {
@@ -293,6 +371,39 @@ fn command_from_row(row: &Row) -> Result<CommandRecord, CoreError> {
 
 // Column name mapping mirrors core's hash_chain — the text+CHECK columns
 // store these exact strings; CHECK keeps the DB honest on the way in.
+fn command_chain_from_row(row: &Row) -> Result<ChainEntry<CommandRecord>, CoreError> {
+    Ok(ChainEntry {
+        record: command_from_row(row)?,
+        prev_hash: row.get(10),
+        hash: row.get(11),
+    })
+}
+
+fn decision_from_row(row: &Row) -> Result<DecisionRecord, CoreError> {
+    Ok(DecisionRecord {
+        ts: SystemTime::from(row.get::<_, DateTime<Utc>>(1)),
+        agent: row.get(2),
+        target_host: row.get(3),
+        family: row.get(4),
+        level: parse_level(row.get(5))?,
+        outcome: parse_outcome(row.get(6))?,
+        decided_by: row.get(7),
+        reason: row.get(8),
+        // clamp negatives to zero — a negative i32 would wrap u64 otherwise
+        grant_ttl: row
+            .get::<_, Option<i32>>(9)
+            .map(|secs| Duration::from_secs(secs.max(0) as u64)),
+    })
+}
+
+fn decision_chain_from_row(row: &Row) -> Result<ChainEntry<DecisionRecord>, CoreError> {
+    Ok(ChainEntry {
+        record: decision_from_row(row)?,
+        prev_hash: row.get(10),
+        hash: row.get(11),
+    })
+}
+
 fn level_name(level: Level) -> &'static str {
     match level {
         Level::L1 => "L1",
@@ -316,6 +427,16 @@ fn outcome_name(outcome: DecisionOutcome) -> &'static str {
         DecisionOutcome::Denied => "denied",
         DecisionOutcome::AutoGrant => "auto_grant",
         DecisionOutcome::Expired => "expired",
+    }
+}
+
+fn parse_outcome(text: &str) -> Result<DecisionOutcome, CoreError> {
+    match text {
+        "approved" => Ok(DecisionOutcome::Approved),
+        "denied" => Ok(DecisionOutcome::Denied),
+        "auto_grant" => Ok(DecisionOutcome::AutoGrant),
+        "expired" => Ok(DecisionOutcome::Expired),
+        other => Err(CoreError::LogStore(format!("unknown outcome: {other}"))),
     }
 }
 

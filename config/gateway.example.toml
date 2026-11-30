@@ -28,6 +28,16 @@ blacklist = ["shutdown", "reboot", "kill"]
 
 # Authorization matrix, one [[agents]] entry per agent (empty accepted).
 # Revocation = remove the entry and restart.
+# Hash-chain verification job — defaults to 3600s; 0 disables it.
+# Runs on a background task; never touches the authorization path.
+# jobs_interval_secs = 3600
+# Anchor: persists the last-seen tip hash per table so tail loss / full rewrite is detected. Absent → anchor disabled.
+# chain_state_file = "/var/lib/agentgate/chain-head.txt"
+# ntfy alerts (all four fields required; absent → job logs, never sends).
+# ntfy_url = "https://notif.example.net"
+# ntfy_topic = "agentgate"
+# ntfy_user = "agentgate"
+# ntfy_password_file = "/etc/agentgate/ntfy.pass"
 [[agents]]
 name = "harnessA"
 public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY harnessA"

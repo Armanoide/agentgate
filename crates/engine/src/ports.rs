@@ -2,6 +2,7 @@
 //! tests run against the in-memory fakes in the fakes crate.
 
 use crate::error::CoreError;
+use crate::hash_chain::ChainEntry;
 use crate::model::{
     ApprovalRequest, Command, CommandRecord, DecisionRecord, ExecOutput, Grant, LogFilter,
     SignatureRequest, SshCreds,
@@ -46,6 +47,13 @@ pub trait LogStore: Send + Sync {
 
     /// Search command rows by filter.
     async fn search(&self, filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError>;
+
+    /// The full chained journal, oldest first — records paired with their
+    /// stored `prev_hash`/`hash`, so a caller can replay `Chain::verify`.
+    async fn chain_commands(&self) -> Result<Vec<ChainEntry<CommandRecord>>, CoreError>;
+
+    /// The decisions chain, same contract as `chain_commands`.
+    async fn chain_decisions(&self) -> Result<Vec<ChainEntry<DecisionRecord>>, CoreError>;
 }
 
 /// Port: approval-request storage (Redis adapter, native TTL). The request

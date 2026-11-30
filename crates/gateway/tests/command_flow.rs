@@ -601,6 +601,18 @@ async fn granted_l3_decision_journal_failure_reports_error() {
         ) -> Result<Vec<engine::model::CommandRecord>, CoreError> {
             Ok(vec![])
         }
+        async fn chain_commands(
+            &self,
+        ) -> Result<Vec<engine::hash_chain::ChainEntry<engine::model::CommandRecord>>, CoreError>
+        {
+            Ok(vec![])
+        }
+        async fn chain_decisions(
+            &self,
+        ) -> Result<Vec<engine::hash_chain::ChainEntry<engine::model::DecisionRecord>>, CoreError>
+        {
+            Ok(vec![])
+        }
     }
 
     let pair = keypair();

@@ -32,6 +32,9 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     let keys = parse_registered_keys(&config)?;
     let state = wire(&config, keys)?;
 
+    // Background hash-chain verification — read-only, enabled by default (3600s; 0 disables it).
+    let _jobs = crate::jobs::spawn(&config, state.logs.clone());
+
     let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls_cert, &tls_key)
         .await
         .with_context(|| format!("tls cert/key {}", tls_cert.display()))?;

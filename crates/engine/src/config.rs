@@ -54,6 +54,28 @@ pub struct GatewayConfig {
     /// TLS private key for the agent-facing API (path, not secret).
     #[serde(default)]
     pub tls_key: Option<PathBuf>,
+    /// Interval between hash-chain verifications, in seconds. Default 3600
+    /// seconds; 0 disables the job.
+    #[serde(default)]
+    pub jobs_interval_secs: Option<u64>,
+    /// Path to a file that stores the last-seen tip hash per table ("commands",
+    /// "decisions"). Lets the job detect tail deletion / full-chain rewrite.
+    /// Absent → anchor disabled (current behavior: interior tampering only).
+    #[serde(default)]
+    pub chain_state_file: Option<PathBuf>,
+    /// ntfy base URL (e.g. https://notif.example.net) — all four fields are
+    /// required for alerts to fire; absent → the job logs, never sends.
+    #[serde(default)]
+    pub ntfy_url: Option<String>,
+    /// ntfy topic the job publishes to.
+    #[serde(default)]
+    pub ntfy_topic: Option<String>,
+    /// ntfy user to authenticate as.
+    #[serde(default)]
+    pub ntfy_user: Option<String>,
+    /// File holding the ntfy password (path, not secret).
+    #[serde(default)]
+    pub ntfy_password_file: Option<PathBuf>,
 }
 
 /// CredsProvider backend selected by config. Only OpenBao is
@@ -102,7 +124,19 @@ pub struct HostConfig {
 impl GatewayConfig {
     /// Parse gateway config from TOML text. An empty authorization matrix is valid.
     pub fn from_toml(text: &str) -> Result<Self, CoreError> {
-        toml::from_str(text).map_err(|e| CoreError::Config(e.to_string()))
+        let config: Self = toml::from_str(text).map_err(|e| CoreError::Config(e.to_string()))?;
+        if let Some(topic) = config.ntfy_topic.as_deref() {
+            let valid = !topic.is_empty()
+                && topic
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            if !valid {
+                return Err(CoreError::Config(format!(
+                    "ntfy_topic '{topic}' is not a valid topic (letters, digits, '-', '_', '.' only)"
+                )));
+            }
+        }
+        Ok(config)
     }
 }
 
@@ -128,6 +162,24 @@ signer_socket = "/run/agentgate/signer.sock"
             cfg.agents.is_empty(),
             "empty authorization matrix is accepted"
         );
+    }
+
+    #[test]
+    fn rejects_a_topic_with_path_characters() {
+        let err = GatewayConfig::from_toml(
+            "listen = \"127.0.0.1:8443\"\nbao_addr = \"https://127.0.0.1:8200\"\npostgres_addr = \"127.0.0.1:5432\"\nredis_addr = \"127.0.0.1:6379\"\nsigner_socket = \"/run/agentgate/signer.sock\"\nntfy_topic = \"agentgate/prod\"",
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)));
+    }
+
+    #[test]
+    fn accepts_a_valid_topic() {
+        let cfg = GatewayConfig::from_toml(
+            "listen = \"127.0.0.1:8443\"\nbao_addr = \"https://127.0.0.1:8200\"\npostgres_addr = \"127.0.0.1:5432\"\nredis_addr = \"127.0.0.1:6379\"\nsigner_socket = \"/run/agentgate/signer.sock\"\nntfy_topic = \"agentgate-alerts\"",
+        )
+        .expect("valid topic must parse");
+        assert_eq!(cfg.ntfy_topic.as_deref(), Some("agentgate-alerts"));
     }
 
     #[test]
