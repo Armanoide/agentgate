@@ -136,12 +136,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn temp_key(mode: u32) -> std::path::PathBuf {
+        // macOS clock ticks are coarse — nanos alone collide between parallel tests
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "agentgate-test-key-{}-{nanos}.pem",
+            "agentgate-test-key-{}-{nanos}-{seq}.pem",
             std::process::id()
         ));
         std::fs::write(&path, "not a real key").expect("write temp key");

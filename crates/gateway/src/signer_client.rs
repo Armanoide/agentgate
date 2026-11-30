@@ -157,11 +157,14 @@ mod tests {
     }
 
     fn socket_path(name: &str) -> PathBuf {
+        // macOS clock ticks are coarse — nanos alone collide between parallel tests
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("ags-test-{name}-{nanos}.sock"))
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("ags-test-{name}-{nanos}-{seq}.sock"))
     }
 
     /// In-process fake signer: one canned response per connection, one line
