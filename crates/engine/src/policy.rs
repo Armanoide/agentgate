@@ -83,10 +83,11 @@ impl GatewayConfig {
                     .allowed_hosts
                     .iter()
                     .any(|allowed_host| allowed_host == host)
-                && entry
-                    .allowed_families
-                    .iter()
-                    .any(|allowed_family| allowed_family == family)
+                && (!self.enforce_allowed_families
+                    || entry
+                        .allowed_families
+                        .iter()
+                        .any(|allowed_family| allowed_family == family))
         })
     }
 }
@@ -118,6 +119,13 @@ allowed_families = ["docker restart", "df"]
 
     fn config() -> GatewayConfig {
         GatewayConfig::from_toml(CONFIG).expect("test config must parse")
+    }
+
+    /// Same matrix with family enforcement turned on. The flag must land in the
+    /// root table — appending it after CONFIG would nest it under `[[agents]]`.
+    fn strict_config() -> GatewayConfig {
+        let text = CONFIG.replacen("[[agents]]", "enforce_allowed_families = true\n[[agents]]", 1);
+        GatewayConfig::from_toml(&text).expect("strict test config must parse")
     }
 
     fn check(
@@ -229,7 +237,7 @@ allowed_families = ["docker restart", "df"]
 
     #[test]
     fn blacklist_is_exact_match_on_family() {
-        let cfg = config();
+        let cfg = strict_config();
         assert_eq!(
             cfg.evaluate(&check(
                 "harnessA",
@@ -240,6 +248,41 @@ allowed_families = ["docker restart", "df"]
             )),
             Decision::Refused(Refusal::NotAuthorized),
             "a family longer than the entry is not blacklisted"
+        );
+    }
+
+    #[test]
+    fn any_family_passes_for_an_authorized_host_by_default() {
+        let cfg = config();
+        assert!(!cfg.enforce_allowed_families, "flag defaults to false");
+        assert_eq!(
+            cfg.evaluate(&check("harnessA", "machineA", "pwd", "pwd", Level::L1)),
+            Decision::Execute,
+            "\"pwd\" is not in allowed_families but the flag is off"
+        );
+        assert_eq!(
+            cfg.evaluate(&check(
+                "harnessA",
+                "machineA",
+                "shutdown now",
+                "shutdown now",
+                Level::L3
+            )),
+            Decision::ApprovalRequired,
+            "family enforcement off still leaves the level gates in place"
+        );
+    }
+
+    #[test]
+    fn listed_families_only_when_the_flag_is_on() {
+        let cfg = strict_config();
+        assert_eq!(
+            cfg.evaluate(&check("harnessA", "machineA", "pwd", "pwd", Level::L1)),
+            Decision::Refused(Refusal::NotAuthorized)
+        );
+        assert_eq!(
+            cfg.evaluate(&check("harnessA", "machineA", "df", "df -h", Level::L1)),
+            Decision::Execute
         );
     }
 

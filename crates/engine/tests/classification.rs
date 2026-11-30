@@ -261,6 +261,8 @@ postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown", "reboot", "kill"]
+# Family enforcement on — these cases prove the matrix.
+enforce_allowed_families = true
 
 [[agents]]
 name = "harnessA"
@@ -321,6 +323,8 @@ postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown"]
+# Family enforcement on — these cases prove the matrix.
+enforce_allowed_families = true
 
 [[agents]]
 name = "harnessA"

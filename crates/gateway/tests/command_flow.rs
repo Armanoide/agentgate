@@ -57,6 +57,8 @@ bao_addr = "https://127.0.0.1:8200"
 postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
+# These flow cases exercise the family matrix — enforcement is off by default.
+enforce_allowed_families = true
 
 [[agents]]
 name = "{name}"
@@ -85,6 +87,7 @@ bao_addr = "https://127.0.0.1:8200"
 postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
+enforce_allowed_families = true
 "#
     .to_string();
     for (name, public) in agents {

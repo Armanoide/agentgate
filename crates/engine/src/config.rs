@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 /// Full gateway configuration.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
     /// Agent-facing API listen address (TLS).
     pub listen: String,
@@ -42,6 +43,10 @@ pub struct GatewayConfig {
     /// User blacklist at family level — refused directly, never approved.
     #[serde(default)]
     pub blacklist: Vec<String>,
+    /// When false (default), any command family is allowed for a host in
+    /// allowed_hosts. When true, only families listed in `allowed_families` pass.
+    #[serde(default)]
+    pub enforce_allowed_families: bool,
     /// Authorization matrix + registered public keys, one entry per agent.
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
@@ -101,6 +106,7 @@ fn default_bao_ssh_sign_role() -> String {
 
 /// One agent: its registered public key and what it may run where.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub name: String,
     /// Registered SSH public key (revocation = remove this entry).
@@ -115,6 +121,7 @@ pub struct AgentConfig {
 
 /// One target host and the pinned host key the gateway refuses everything else.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostConfig {
     pub host: String,
     /// Pinned host public key, OpenSSH format — compared at connect time.
@@ -162,6 +169,20 @@ signer_socket = "/run/agentgate/signer.sock"
             cfg.agents.is_empty(),
             "empty authorization matrix is accepted"
         );
+    }
+
+    #[test]
+    fn enforce_allowed_families_absent_defaults_to_false() {
+        // MINIMAL carries no flag key — also proves deny_unknown_fields accepts it.
+        let cfg = GatewayConfig::from_toml(MINIMAL).expect("minimal config must parse");
+        assert!(!cfg.enforce_allowed_families, "flag defaults to false");
+    }
+
+    #[test]
+    fn rejects_unknown_top_level_key() {
+        let toml = format!("{MINIMAL}\nnot_a_real_key = 1\n");
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{err}");
     }
 
     #[test]

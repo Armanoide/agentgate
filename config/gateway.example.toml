@@ -26,6 +26,10 @@ bao_ca_cert = "/etc/agentgate/client-ca.pem"
 # User blacklist, family level: refused directly, never approved.
 blacklist = ["shutdown", "reboot", "kill"]
 
+# When false (default), any command family is allowed for a host in allowed_hosts.
+# When true, only families listed in `allowed_families` pass.
+enforce_allowed_families = false
+
 # Authorization matrix, one [[agents]] entry per agent (empty accepted).
 # Revocation = remove the entry and restart.
 # Hash-chain verification job — defaults to 3600s; 0 disables it.

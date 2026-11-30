@@ -12,6 +12,8 @@ bao_addr = "https://127.0.0.1:8200"
 postgres_addr = "127.0.0.1:5432"
 redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
+# These acceptance cases prove family enforcement — off by default in the engine.
+enforce_allowed_families = true
 "#;
 
 /// Families the user blacklists: refused even granted and signed.
