@@ -124,7 +124,11 @@ allowed_families = ["docker restart", "df"]
     /// Same matrix with family enforcement turned on. The flag must land in the
     /// root table — appending it after CONFIG would nest it under `[[agents]]`.
     fn strict_config() -> GatewayConfig {
-        let text = CONFIG.replacen("[[agents]]", "enforce_allowed_families = true\n[[agents]]", 1);
+        let text = CONFIG.replacen(
+            "[[agents]]",
+            "enforce_allowed_families = true\n[[agents]]",
+            1,
+        );
         GatewayConfig::from_toml(&text).expect("strict test config must parse")
     }
 

@@ -63,6 +63,14 @@ pub async fn run_approve(
         .delete(&args.agent, &args.family, &args.host)
         .await
         .map_err(ApproveError::Store)?;
+    // The id dies with the request — whatever form the operator typed, a dead
+    // scope must not leave a live id that could approve the next request.
+    if let Some(id) = &request.id {
+        approvals
+            .mapping_delete(id)
+            .await
+            .map_err(ApproveError::Store)?;
+    }
     Ok(())
 }
 
@@ -76,6 +84,7 @@ mod tests {
 
     fn fixture_request() -> engine::model::ApprovalRequest {
         engine::model::ApprovalRequest {
+            id: None,
             agent: "harnessA".into(),
             target_host: "machineA".into(),
             family: "docker restart".into(),
@@ -281,5 +290,128 @@ mod tests {
         assert_eq!(decisions.len(), 1, "one decision row");
         assert_eq!(decisions[0].outcome, DecisionOutcome::Expired);
         assert_eq!(decisions[0].decided_by, "timeout");
+    }
+
+    /// The by-id path exactly as the CLI wiring runs it: resolve the id to
+    /// its scope, approve that scope — request AND mapping must both close.
+    #[tokio::test]
+    async fn approve_by_id_resolves_scope_and_deletes_request_and_mapping() {
+        let approvals = FakeApprovalStore::default();
+        let grants = FakeGrantStore::default();
+        let logs = FakeLogStore::default();
+        let mut request = fixture_request();
+        request.id = Some("a7f2-9c3d".into());
+        approvals
+            .create(&request, Duration::from_secs(300))
+            .await
+            .expect("create");
+        approvals
+            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping");
+
+        let (id, agent, family, host) =
+            crate::resolve_scope(&approvals, "approve", &["a7f2-9c3d".into()])
+                .await
+                .expect("id resolves to its scope");
+        assert_eq!(id.as_deref(), Some("a7f2-9c3d"));
+        let args = ApproveArgs {
+            agent: agent.clone(),
+            family: family.clone(),
+            host: host.clone(),
+        };
+        run_approve(&approvals, &grants, &logs, &args, "", "operatorA")
+            .await
+            .expect("approve by id");
+
+        assert!(
+            grants
+                .check(&agent, &family, &host)
+                .await
+                .unwrap()
+                .is_some(),
+            "grant placed on the resolved scope"
+        );
+        assert!(
+            approvals
+                .get(&agent, &family, &host)
+                .await
+                .unwrap()
+                .is_none(),
+            "the request is deleted"
+        );
+        assert_eq!(
+            approvals.mapping_get("a7f2-9c3d").await.unwrap(),
+            None,
+            "the id is dead — no double approval"
+        );
+    }
+
+    /// The legacy scope form on a request that DOES carry an id: the mapping
+    /// must die too, or the dead id approves the next request on the scope.
+    #[tokio::test]
+    async fn approve_by_legacy_scope_still_kills_the_requests_mapping() {
+        let approvals = FakeApprovalStore::default();
+        let grants = FakeGrantStore::default();
+        let logs = FakeLogStore::default();
+        let mut request = fixture_request();
+        request.id = Some("a7f2-9c3d".into());
+        approvals
+            .create(&request, Duration::from_secs(300))
+            .await
+            .expect("create");
+        approvals
+            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping");
+
+        run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
+            .await
+            .expect("approve by scope");
+
+        assert_eq!(
+            approvals.mapping_get("a7f2-9c3d").await.unwrap(),
+            None,
+            "the id is dead even though the operator never typed it"
+        );
+    }
+
+    #[tokio::test]
+    async fn approve_by_unknown_id_refuses_and_places_nothing() {
+        let approvals = FakeApprovalStore::default();
+        let grants = FakeGrantStore::default();
+        let logs = FakeLogStore::default();
+
+        let err = crate::resolve_scope(&approvals, "approve", &["dead-beef".into()])
+            .await
+            .expect_err("unknown id — refuse");
+        assert!(matches!(err, ApproveError::Refused(_)));
+        assert_eq!(err.exit_code(), 6);
+        assert!(
+            grants
+                .check("harnessA", "docker restart", "machineA")
+                .await
+                .unwrap()
+                .is_none(),
+            "nothing placed for an id that resolves to nothing"
+        );
+        assert!(logs.decisions().is_empty(), "nothing journaled");
+    }
+
+    #[tokio::test]
+    async fn approve_wrong_arity_is_a_usage_error() {
+        let approvals = FakeApprovalStore::default();
+        let err = crate::resolve_scope(
+            &approvals,
+            "approve",
+            &["harnessA".into(), "docker restart".into()],
+        )
+        .await
+        .expect_err("two positionals — usage");
+        assert!(matches!(err, ApproveError::Usage(_)));
+        assert_eq!(err.exit_code(), 2);
+        assert!(err
+            .message()
+            .contains("agentgate approve <request-id> | <agent> <family> <host>"));
     }
 }

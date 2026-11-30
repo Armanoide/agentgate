@@ -1,18 +1,15 @@
 //! The `deny` subcommand: journaled denial (human fallback).
+//! One positional is a request id resolved through the mapping, three are
+//! the legacy exact scope.
 
-use cli::{load_config, run_deny, ApproveError, DenyArgs};
+use cli::{load_config, resolve_scope, run_deny, ApproveError, DenyArgs};
 use db::{build_approval_store, build_log_store};
 use std::process::ExitCode;
 
-use super::shared::{build_store, current_pin, decided_by, resolve};
+use super::shared::{build_store, current_pin, decided_by, report, resolve_config};
 
-pub async fn deny(agent: String, family: String, host: String, reason: String) -> ExitCode {
-    let Some(path) = resolve(None, "AGENTGATE_CONFIG") else {
-        eprintln!(
-            "usage: agentgate deny <agent> <family> <host> --reason <motif>  (or set $AGENTGATE_CONFIG)"
-        );
-        return ExitCode::from(2);
-    };
+pub async fn deny(targets: Vec<String>, reason: String, config: Option<String>) -> ExitCode {
+    let path = resolve_config(config.as_deref());
     let Some(decided_by) = decided_by() else {
         return ExitCode::from(2);
     };
@@ -28,6 +25,12 @@ pub async fn deny(agent: String, family: String, host: String, reason: String) -
     };
     let Some(logs) = build_store(&config, build_log_store) else {
         return ExitCode::from(9);
+    };
+    // Resolve the target once here (the pin check needs the host) — run_deny
+    // re-reads the request itself and closes both it and its mapping.
+    let (_, agent, family, host) = match resolve_scope(&*approvals, "deny", &targets).await {
+        Ok(scope) => scope,
+        Err(error) => return report(error),
     };
     let pin = current_pin(&config, &host);
     if pin.is_empty() {

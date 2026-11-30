@@ -69,6 +69,16 @@ struct CommandResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     raison: Option<String>,
     code_retour: i32,
+    /// Pending only: the request id the operator approves/denies. Absent on
+    /// every other outcome and on legacy requests without an id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+}
+
+/// The `/status` envelope — the polling client only needs the statut.
+#[derive(Serialize)]
+struct StatusResponse {
+    statut: &'static str,
 }
 
 fn json_response(
@@ -82,8 +92,90 @@ fn json_response(
         sortie,
         raison,
         code_retour,
+        id: None,
     })
     .into_response()
+}
+
+/// A short unique request id — 4+4 hex, what the operator types back.
+fn new_request_id() -> String {
+    let mut bytes = [0u8; 4];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut bytes);
+    format!(
+        "{:02x}{:02x}-{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3]
+    )
+}
+
+/// Attempts to mint a collision-free id before giving up — 4+4 hex collides
+/// only by bad luck, and an id that resolves to another scope must never stand.
+const ID_COLLISION_RETRIES: u8 = 5;
+
+/// The signed-body gate both endpoints run before touching a store: signature,
+/// body, freshness window. An `Err` is the honest response, already built.
+// shortcut: axum's Response is 128 bytes by design — box the Err if this gate grows
+#[allow(clippy::result_large_err)]
+fn authenticate_request(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<(String, CommandRequest), Response> {
+    let signature_header = headers
+        .get("X-Agent-Signature")
+        .and_then(|value| value.to_str().ok());
+
+    let agent = match authenticate(&state.keys, body, signature_header) {
+        Ok(agent) => agent,
+        Err(reason) => {
+            // No truthful identity — the request is not journaled.
+            tracing::warn!(reason, "signature auth refused");
+            return Err(json_response(
+                "refused",
+                None,
+                Some(reason),
+                ExitCode::Refused.code(),
+            ));
+        }
+    };
+
+    let req: CommandRequest = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(CommandResponse {
+                    statut: "error",
+                    sortie: None,
+                    raison: Some("malformed request body".into()),
+                    code_retour: ExitCode::Refused.code(),
+                    id: None,
+                }),
+            )
+                .into_response());
+        }
+    };
+
+    let Some(signed_ts) = req.ts else {
+        return Err(json_response(
+            "refused",
+            None,
+            Some("missing timestamp".into()),
+            ExitCode::Refused.code(),
+        ));
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if now.abs_diff(signed_ts) > AUTH_TIMESTAMP_WINDOW {
+        return Err(json_response(
+            "refused",
+            None,
+            Some("stale timestamp".into()),
+            ExitCode::Refused.code(),
+        ));
+    }
+    Ok((agent, req))
 }
 
 async fn submit_command(
@@ -91,55 +183,10 @@ async fn submit_command(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let signature_header = headers
-        .get("X-Agent-Signature")
-        .and_then(|value| value.to_str().ok());
-
-    let agent = match authenticate(&state.keys, &body, signature_header) {
-        Ok(agent) => agent,
-        Err(reason) => {
-            // No truthful identity — the request is not journaled.
-            tracing::warn!(reason, "signature auth refused");
-            return json_response("refused", None, Some(reason), ExitCode::Refused.code());
-        }
+    let (agent, req) = match authenticate_request(&state, &headers, &body) {
+        Ok(authenticated) => authenticated,
+        Err(response) => return response,
     };
-
-    let req: CommandRequest = match serde_json::from_slice(&body) {
-        Ok(req) => req,
-        Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(CommandResponse {
-                    statut: "error",
-                    sortie: None,
-                    raison: Some("malformed request body".into()),
-                    code_retour: ExitCode::Refused.code(),
-                }),
-            )
-                .into_response();
-        }
-    };
-
-    let Some(signed_ts) = req.ts else {
-        return json_response(
-            "refused",
-            None,
-            Some("missing timestamp".into()),
-            ExitCode::Refused.code(),
-        );
-    };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if now.abs_diff(signed_ts) > AUTH_TIMESTAMP_WINDOW {
-        return json_response(
-            "refused",
-            None,
-            Some("stale timestamp".into()),
-            ExitCode::Refused.code(),
-        );
-    }
 
     let classification = classify(&req.commande);
     // L1 never needs a grant. L2/L3 read the store: a Redis failure is
@@ -250,18 +297,82 @@ async fn submit_command(
             {
                 return execution_error("journal", e);
             }
-            let request = ApprovalRequest {
-                agent: agent.to_string(),
-                target_host: req.cible.clone(),
-                family: classification.family.clone(),
-                level: classification.level,
-                command_raw: req.commande.clone(),
-                host_key: pinned.to_string(),
-            };
-            match state.requests.create(&request, REQUEST_TTL).await {
-                Ok(_) => json_response("pending", None, None, decision.exit_code().code()),
-                Err(e) => execution_error("approval request", e),
+            // A short id for the operator. Request first (NX dedups the scope),
+            // then its mapping. If the id collides with another live request's
+            // mapping, close the just-created request and retry with a fresh id —
+            // an id that resolves to another scope must never stand.
+            let mut pending_id: Option<String> = None;
+            for _ in 0..ID_COLLISION_RETRIES {
+                let id = new_request_id();
+                let request = ApprovalRequest {
+                    id: Some(id.clone()),
+                    agent: agent.to_string(),
+                    target_host: req.cible.clone(),
+                    family: classification.family.clone(),
+                    level: classification.level,
+                    command_raw: req.commande.clone(),
+                    host_key: pinned.to_string(),
+                };
+                match state.requests.create(&request, REQUEST_TTL).await {
+                    Ok(true) => {
+                        match state
+                            .requests
+                            .mapping_create(&id, &agent, &classification.family, &req.cible)
+                            .await
+                        {
+                            Ok(true) => {
+                                pending_id = Some(id);
+                                break;
+                            }
+                            Ok(false) => {
+                                tracing::warn!("request id collision — regenerating");
+                                if let Err(e) = state
+                                    .requests
+                                    .delete(&agent, &classification.family, &req.cible)
+                                    .await
+                                {
+                                    return execution_error("approval request", e);
+                                }
+                            }
+                            Err(e) => return execution_error("approval request", e),
+                        }
+                    }
+                    Ok(false) => {
+                        // dedup: the open request's id is the answer — no second
+                        // request, no new mapping, no overwrite. A store failure
+                        // is an error, never a pending answer stripped of its id.
+                        match state
+                            .requests
+                            .get(&agent, &classification.family, &req.cible)
+                            .await
+                        {
+                            Ok(Some((open, _))) => pending_id = open.id,
+                            Ok(None) => {}
+                            Err(e) => return execution_error("approval request", e),
+                        }
+                        break;
+                    }
+                    Err(e) => return execution_error("approval request", e),
+                }
             }
+            let Some(pending_id) = pending_id else {
+                // every id collided and each fresh request was closed again —
+                // nothing is open, so answering "pending" would be a lie
+                return execution_error(
+                    "approval request",
+                    CoreError::RequestStore(format!(
+                        "no unique request id after {ID_COLLISION_RETRIES} attempts"
+                    )),
+                );
+            };
+            Json(CommandResponse {
+                statut: "pending",
+                sortie: None,
+                raison: None,
+                code_retour: decision.exit_code().code(),
+                id: Some(pending_id),
+            })
+            .into_response()
         }
         Decision::Refused(reason) => {
             let raison = match reason {
@@ -287,6 +398,38 @@ async fn submit_command(
                 Err(e) => execution_error("journal", e),
             }
         }
+    }
+}
+
+/// `POST /status` — the client's approval poll. Same signed body and auth as
+/// `/command`, read-only: granted (grant present) > pending (open request) >
+/// expired (open but lapsed) > declined (nothing open). Nothing is journaled.
+async fn get_status(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let (agent, req) = match authenticate_request(&state, &headers, &body) {
+        Ok(authenticated) => authenticated,
+        Err(response) => return response,
+    };
+
+    let classification = classify(&req.commande);
+    // fail-closed like /command — a store failure is an error, never "declined"
+    match state
+        .grants
+        .check(&agent, &classification.family, &req.cible)
+        .await
+    {
+        Ok(Some(_ttl)) => return Json(StatusResponse { statut: "granted" }).into_response(),
+        Ok(None) => {}
+        Err(e) => return execution_error("grant check", e),
+    }
+    match state
+        .requests
+        .get(&agent, &classification.family, &req.cible)
+        .await
+    {
+        Ok(Some((_, false))) => Json(StatusResponse { statut: "pending" }).into_response(),
+        Ok(Some((_, true))) => Json(StatusResponse { statut: "expired" }).into_response(),
+        Ok(None) => Json(StatusResponse { statut: "declined" }).into_response(),
+        Err(e) => execution_error("approval request", e),
     }
 }
 
@@ -356,6 +499,7 @@ async fn execute_granted(
                     sortie: None,
                     raison: Some(raison),
                     code_retour: ExitCode::SshError.code(),
+                    id: None,
                 }),
             )
                 .into_response();
@@ -516,6 +660,7 @@ fn execution_error(stage: &str, e: CoreError) -> Response {
             sortie: None,
             raison: Some("execution failed".to_string()),
             code_retour: ExitCode::SshError.code(),
+            id: None,
         }),
     )
         .into_response()
@@ -526,5 +671,6 @@ fn execution_error(stage: &str, e: CoreError) -> Response {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/command", post(submit_command))
+        .route("/status", post(get_status))
         .with_state(state)
 }

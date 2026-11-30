@@ -82,6 +82,22 @@ pub trait ApprovalStore: Send + Sync {
     /// after approval so a re-run cannot approve twice. Idempotent:
     /// deleting an already-gone request succeeds.
     async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError>;
+
+    /// Map a request id to its scope record (agent/family/target_host) so the CLI
+    /// can resolve an id back to a request. Returns false on id collision.
+    async fn mapping_create(
+        &self,
+        id: &str,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<bool, CoreError>;
+
+    /// Resolve an id back to its scope record; None if unknown/absent.
+    async fn mapping_get(&self, id: &str) -> Result<Option<(String, String, String)>, CoreError>;
+
+    /// Delete the mapping; idempotent.
+    async fn mapping_delete(&self, id: &str) -> Result<(), CoreError>;
 }
 
 /// Port: Unix-socket client to `agentgate-signer`. The gateway holds no

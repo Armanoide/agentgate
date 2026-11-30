@@ -142,6 +142,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
     let logs = build_log_store(&config).expect("log store");
 
     let request = ApprovalRequest {
+        id: None,
         agent: "harnessA".into(),
         target_host: "machineA".into(),
         family: "docker restart".into(),
@@ -255,6 +256,7 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
     let logs = build_log_store(&config).expect("log store");
 
     let request = ApprovalRequest {
+        id: None,
         agent: "harnessA".into(),
         target_host: "machineA".into(),
         family: "docker restart".into(),

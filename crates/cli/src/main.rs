@@ -20,16 +20,11 @@ async fn main() -> ExitCode {
             agent_key,
             gateway_ca,
         } => app::run::run_command(commande, cible, user, gateway, agent_key, gateway_ca).await,
-        Commands::Approve {
-            agent,
-            family,
-            host,
-        } => app::approve::approve(agent, family, host).await,
+        Commands::Approve { targets, config } => app::approve::approve(targets, config).await,
         Commands::Deny {
-            agent,
-            family,
-            host,
+            targets,
             reason,
-        } => app::deny::deny(agent, family, host, reason).await,
+            config,
+        } => app::deny::deny(targets, reason, config).await,
     }
 }

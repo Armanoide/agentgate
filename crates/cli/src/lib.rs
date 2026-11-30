@@ -12,7 +12,7 @@ pub mod error;
 mod guard;
 
 pub use approve::run_approve;
-pub use args::{ApproveArgs, DenyArgs};
+pub use args::{resolve_scope, ApproveArgs, DenyArgs};
 pub use cli::{Cli, Commands};
 pub use config::load_config;
 pub use deny::run_deny;

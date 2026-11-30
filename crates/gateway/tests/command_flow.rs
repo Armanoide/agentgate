@@ -9,7 +9,9 @@ use engine::error::CoreError;
 use engine::model::{
     Command, CommandStatus, DecisionOutcome, ExecOutput, Grant, SignatureRequest, SshCreds,
 };
-use engine::ports::{CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor};
+use engine::ports::{
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+};
 use fakes::{
     Clock, FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
     FakeSignerClient, FakeTargetExecutor, SystemClock,
@@ -164,6 +166,31 @@ async fn post(
     let mut builder = Request::builder()
         .method("POST")
         .uri("/command")
+        .header("content-type", "application/json");
+    if let Some(sig) = signature {
+        builder = builder.header("X-Agent-Signature", sig);
+    }
+    let request = builder.body(Body::from(body.to_string())).unwrap();
+    let response = router(harness.state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    (status, json)
+}
+
+async fn post_status(
+    harness: &Harness,
+    body: &str,
+    signature: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/status")
         .header("content-type", "application/json");
     if let Some(sig) = signature {
         builder = builder.header("X-Agent-Signature", sig);
@@ -1153,4 +1180,234 @@ async fn grant_expired_at_submit_pends_approval_without_executing() {
     let requests = harness.requests.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].family, "docker restart");
+}
+
+#[tokio::test]
+async fn pending_response_carries_an_id_and_its_mapping() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "pending");
+    let id = json["id"].as_str().expect("pending carries an id");
+    assert!(regex_lite_id(id), "id is 4+4 hex, got {id}");
+    assert_eq!(
+        harness
+            .requests
+            .mapping_get(id)
+            .await
+            .expect("mapping get")
+            .expect("mapping persisted"),
+        ("harnessA".into(), "cat".into(), "machineA".into())
+    );
+    // the stored request itself carries the id — the console reads it too
+    assert_eq!(harness.requests.requests()[0].id.as_deref(), Some(id));
+}
+
+/// 4+4 hex check without pulling a regex dep into the test.
+fn regex_lite_id(id: &str) -> bool {
+    let mut parts = id.split('-');
+    let (a, b) = (parts.next(), parts.next());
+    parts.next().is_none()
+        && [a, b]
+            .iter()
+            .all(|p| p.is_some_and(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_hexdigit())))
+}
+
+#[tokio::test]
+async fn dedup_second_submission_returns_the_same_id() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, first) = post(&harness, &body, Some(&sig)).await;
+    let (_, second) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(first["statut"], "pending");
+    assert_eq!(second["statut"], "pending");
+    let id = first["id"].as_str().expect("first id");
+    assert_eq!(
+        second["id"].as_str(),
+        Some(id),
+        "same open request → same id, never a second one"
+    );
+    assert_eq!(harness.requests.requests().len(), 1, "no duplicate request");
+}
+
+#[tokio::test]
+async fn status_granted_when_grant_present() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "harnessA".into(),
+                family: "cat".into(),
+                target_host: "machineA".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "granted");
+}
+
+#[tokio::test]
+async fn status_pending_when_request_open() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, pending) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(pending["statut"], "pending");
+
+    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "pending");
+}
+
+#[tokio::test]
+async fn status_expired_when_request_window_lapsed() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let clock = Arc::new(FakeClock::default());
+    let harness = harness_with_clock(config, clock.clone());
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, pending) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(pending["statut"], "pending");
+
+    clock.advance(Duration::from_secs(301));
+    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "expired");
+}
+
+#[tokio::test]
+async fn status_declined_when_nothing_open() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "declined");
+}
+
+#[tokio::test]
+async fn status_declined_after_resolution_not_double_resolvable() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let clock = Arc::new(FakeClock::default());
+    let harness = harness_with_clock(config, clock.clone());
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, pending) = post(&harness, &body, Some(&sig)).await;
+    let id = pending["id"].as_str().expect("id").to_string();
+
+    // the operator approves (CLI path): grant in, request + mapping gone
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "harnessA".into(),
+                family: "cat".into(),
+                target_host: "machineA".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+    harness
+        .requests
+        .delete("harnessA", "cat", "machineA")
+        .await
+        .expect("delete");
+    harness
+        .requests
+        .mapping_delete(&id)
+        .await
+        .expect("mapping delete");
+
+    // /status now answers granted (the poll's release), and the id is dead
+    let (_, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(json["statut"], "granted");
+    assert_eq!(harness.requests.mapping_get(&id).await.expect("get"), None);
+
+    // after the grant lapses too, nothing re-resolves — declined, honestly
+    clock.advance(Duration::from_secs(3601));
+    let (_, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(json["statut"], "declined");
+}
+
+#[tokio::test]
+async fn status_requires_the_same_signature_as_command() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+
+    let (status, json) = post_status(&harness, &body, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 6);
+
+    let other = keypair();
+    let sig = sign(&other.key, body.as_bytes());
+    let (_, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(json["statut"], "refused");
+}
+
+#[tokio::test]
+async fn status_granted_wins_when_grant_and_open_request_coexist() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let harness = harness(config);
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    // the precedence collision: an open request AND a live grant on one scope
+    let (_, pending) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(pending["statut"], "pending");
+    harness
+        .grants
+        .put(
+            &Grant {
+                agent: "harnessA".into(),
+                family: "cat".into(),
+                target_host: "machineA".into(),
+            },
+            std::time::Duration::from_secs(3600),
+        )
+        .await
+        .expect("grant");
+
+    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["statut"], "granted", "grant outranks the open request");
+    assert!(
+        harness.logs.decisions().is_empty(),
+        "/status is read-only — nothing journaled"
+    );
 }

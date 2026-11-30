@@ -5,6 +5,7 @@ use engine::error::CoreError;
 use engine::model::ApprovalRequest;
 use engine::ports::ApprovalStore;
 use engine::request::request_key;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,8 @@ use crate::clock::{Clock, SystemClock};
 /// Fake `ApprovalStore`: one open request per scope, expiry by injected clock.
 pub struct FakeApprovalStore {
     inner: Mutex<Vec<(String, ApprovalRequest, Instant)>>,
+    /// id → (agent, family, target_host) — the by-id lookup, in memory.
+    mapping: Mutex<HashMap<String, (String, String, String)>>,
     clock: Arc<dyn Clock>,
 }
 
@@ -27,6 +30,7 @@ impl FakeApprovalStore {
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
         Self {
             inner: Mutex::new(Vec::new()),
+            mapping: Mutex::new(HashMap::new()),
             clock,
         }
     }
@@ -79,6 +83,39 @@ impl ApprovalStore for FakeApprovalStore {
             .lock()
             .unwrap()
             .retain(|(existing, _, _)| existing != &key);
+        Ok(())
+    }
+
+    async fn mapping_create(
+        &self,
+        id: &str,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<bool, CoreError> {
+        // insert-if-absent: a colliding id is reported, never overwritten
+        let mut mapping = self.mapping.lock().unwrap();
+        if mapping.contains_key(id) {
+            return Ok(false);
+        }
+        mapping.insert(
+            id.to_string(),
+            (
+                agent.to_string(),
+                family.to_string(),
+                target_host.to_string(),
+            ),
+        );
+        Ok(true)
+    }
+
+    async fn mapping_get(&self, id: &str) -> Result<Option<(String, String, String)>, CoreError> {
+        Ok(self.mapping.lock().unwrap().get(id).cloned())
+    }
+
+    async fn mapping_delete(&self, id: &str) -> Result<(), CoreError> {
+        // remove — idempotent, deleting an unknown id succeeds
+        self.mapping.lock().unwrap().remove(id);
         Ok(())
     }
 }

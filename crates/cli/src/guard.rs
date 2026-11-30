@@ -28,8 +28,63 @@ pub(crate) async fn guard_request(
         .delete(&request.agent, &request.family, &request.target_host)
         .await
         .map_err(ApproveError::Store)?;
+    // The id dies with the request — a dead scope must not leave a live id
+    // that could re-de-couple and approve the next request on the same scope.
+    if let Some(id) = &request.id {
+        approvals
+            .mapping_delete(id)
+            .await
+            .map_err(ApproveError::Store)?;
+    }
     Err(ApproveError::Refused(match action {
         StaleAction::Expired => "request expired — resubmit the command",
         StaleAction::Invalidated => "host key changed since the request — re-approve",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::model::Level;
+    use fakes::{FakeApprovalStore, FakeLogStore};
+
+    /// A stale request that carries an id: closing it must kill the mapping too,
+    /// or the dead id stays resolvable and re-de-couples to approve a later request.
+    #[tokio::test]
+    async fn guard_stale_deletes_request_and_its_mapping() {
+        let approvals = FakeApprovalStore::default();
+        let logs = FakeLogStore::default();
+        let request = ApprovalRequest {
+            id: Some("a7f2-9c3d".into()),
+            agent: "harnessA".into(),
+            target_host: "machineA".into(),
+            family: "docker restart".into(),
+            level: Level::L3,
+            command_raw: "docker restart nginx".into(),
+            host_key: "".into(),
+        };
+        approvals
+            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping");
+
+        let err = guard_request(&approvals, &logs, &request, true, "")
+            .await
+            .expect_err("expired — refuse");
+
+        assert!(matches!(err, ApproveError::Refused(_)));
+        assert_eq!(
+            approvals.mapping_get("a7f2-9c3d").await.unwrap(),
+            None,
+            "the dead id is un-resolvable"
+        );
+        assert!(
+            approvals
+                .get("harnessA", "docker restart", "machineA")
+                .await
+                .unwrap()
+                .is_none(),
+            "the request is deleted"
+        );
+    }
 }

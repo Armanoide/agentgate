@@ -1,11 +1,16 @@
 //! Submit one command through the gateway — thin glue over the wire contract.
+//! A pending approval blocks: the client prints `[waiting approval <id>]`
+//! and polls `/status` until the operator resolves, then relives today's
+//! manual retry — re-POST `/command` and let the grant execute it.
 
 use serde::Deserialize;
 use ssh_key::{Algorithm, PrivateKey};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::ClientError;
 use crate::signing::signature_header;
+use engine::model::ExitCode;
 use engine::wire::SignedBody;
 
 /// Everything the client needs for one submission.
@@ -22,13 +27,34 @@ pub struct RunArgs {
     pub user: String,
 }
 
-/// The gateway's response envelope; the client ignores `statut` — stdout/stderr and
-/// the exit code come from `sortie`/`raison`/`code_retour`.
+/// The gateway's response envelope. `statut` drives the wait loop; the agent
+/// sees `sortie`/`raison` and `code_retour`. `id` rides on pending responses.
 #[derive(Deserialize)]
 struct CommandResponse {
+    statut: String,
     sortie: Option<String>,
     raison: Option<String>,
     code_retour: i32,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+/// The `/status` poll answer — `granted` / `pending` / `expired` / `declined`
+/// (a refused/error envelope also parses: extra fields are ignored).
+#[derive(Deserialize)]
+struct StatusResponse {
+    statut: String,
+}
+
+/// Poll interval — the request's own TTL bounds the wait, no client-side cap.
+const APPROVAL_POLL: Duration = Duration::from_millis(750);
+
+/// The line printed while the client blocks on the operator's decision.
+fn waiting_line(id: Option<&str>) -> String {
+    match id {
+        Some(id) => format!("[waiting approval {id}]"),
+        None => "[waiting approval]".into(),
+    }
 }
 
 /// One reqwest::Client build path — system roots by default, or only the
@@ -54,21 +80,13 @@ fn build_client(gateway_ca: Option<&str>) -> Result<reqwest::Client, ClientError
         .map_err(|e| ClientError::Connexion(format!("cannot build gateway client: {e}")))
 }
 
-/// Submit one command through the gateway. Returns the gateway's semantic exit
-/// code (0 executed, 6 refused, 7 pending, 9 error).
-pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
-    if args.gateway.trim().is_empty() {
-        return Err(ClientError::Usage("gateway URL is empty".into()));
-    }
-    if args.agent_key.trim().is_empty() {
-        return Err(ClientError::Usage("agent key path is empty".into()));
-    }
-
+/// Fresh signed body for one POST — every attempt carries its own `ts`, so
+/// a long wait never replays a stale timestamp.
+fn signed_body(key: &PrivateKey, args: &RunArgs) -> Result<(Vec<u8>, String), ClientError> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| ClientError::Connexion(format!("cannot read system clock: {e}")))?
         .as_secs();
-
     let body = serde_json::to_vec(&SignedBody {
         commande: args.commande.clone(),
         cible: args.cible.clone(),
@@ -76,6 +94,106 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
         ts,
     })
     .map_err(|e| ClientError::Connexion(format!("cannot encode request body: {e}")))?;
+    let header = signature_header(key, &body)?;
+    Ok((body, header))
+}
+
+/// POST /command and parse the envelope.
+async fn post_command(
+    client: &reqwest::Client,
+    args: &RunArgs,
+    key: &PrivateKey,
+) -> Result<CommandResponse, ClientError> {
+    let (body, header) = signed_body(key, args)?;
+    let resp = client
+        .post(format!("{}/command", args.gateway))
+        .header("content-type", "application/json")
+        .header("X-Agent-Signature", header)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("gateway request failed: {e}")))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("cannot read gateway response: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| {
+        ClientError::Connexion(format!("unparseable gateway response ({status}): {e}"))
+    })
+}
+
+/// One `/status` poll — same signed body shape as `/command`, fresh `ts`.
+async fn poll_status(
+    client: &reqwest::Client,
+    args: &RunArgs,
+    key: &PrivateKey,
+) -> Result<String, ClientError> {
+    let (body, header) = signed_body(key, args)?;
+    let resp = client
+        .post(format!("{}/status", args.gateway))
+        .header("content-type", "application/json")
+        .header("X-Agent-Signature", header)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("status request failed: {e}")))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("cannot read status response: {e}")))?;
+    let parsed: StatusResponse = serde_json::from_str(&text).map_err(|e| {
+        ClientError::Connexion(format!("unparseable status response ({status}): {e}"))
+    })?;
+    Ok(parsed.statut)
+}
+
+/// Poll until the operator resolves. The gateway answers `expired` when the
+/// request's own TTL lapses — the loop needs no extra cap. Anything outside
+/// the four statuts is a gateway misbehaving: honest error, never a guess.
+async fn wait_for_approval<P, PF, S, SF>(mut poll: P, mut sleep: S) -> Result<String, ClientError>
+where
+    P: FnMut() -> PF,
+    PF: Future<Output = Result<String, ClientError>>,
+    S: FnMut() -> SF,
+    SF: Future<Output = ()>,
+{
+    loop {
+        sleep().await;
+        let statut = poll().await?;
+        match statut.as_str() {
+            "granted" | "declined" | "expired" => return Ok(statut),
+            "pending" => continue,
+            other => {
+                return Err(ClientError::Connexion(format!(
+                    "unexpected /status statut: {other}"
+                )))
+            }
+        }
+    }
+}
+
+/// Print the gateway's user-visible outcome, exactly as a fresh run does.
+fn print_outcome(parsed: &CommandResponse) {
+    if let Some(sortie) = &parsed.sortie {
+        println!("{sortie}");
+    }
+    if let Some(raison) = &parsed.raison {
+        eprintln!("{raison}");
+    }
+}
+
+/// Submit one command through the gateway. Returns the gateway's semantic exit
+/// code (0 executed, 6 refused, 7 pending/expired, 9 error). A `pending`
+/// answer blocks the client until the operator resolves it.
+pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
+    if args.gateway.trim().is_empty() {
+        return Err(ClientError::Usage("gateway URL is empty".into()));
+    }
+    if args.agent_key.trim().is_empty() {
+        return Err(ClientError::Usage("agent key path is empty".into()));
+    }
 
     let pem = std::fs::read_to_string(&args.agent_key).map_err(|e| {
         ClientError::Usage(format!("cannot load agent key {}: {e}", args.agent_key))
@@ -98,42 +216,48 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
         return Err(ClientError::Usage("agent key must be Ed25519".into()));
     }
 
-    let header = signature_header(&key, &body)?;
-
-    let url = format!("{}/command", args.gateway);
     let client = build_client(args.gateway_ca.as_deref())?;
-    let resp = client
-        .post(&url)
-        .header("content-type", "application/json")
-        .header("X-Agent-Signature", header)
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| ClientError::Connexion(format!("gateway request failed: {e}")))?;
+    let parsed = post_command(&client, args, &key).await?;
 
-    let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| ClientError::Connexion(format!("cannot read gateway response: {e}")))?;
-
-    let parsed: CommandResponse = serde_json::from_str(&text).map_err(|e| {
-        ClientError::Connexion(format!("unparseable gateway response ({status}): {e}"))
-    })?;
-
-    if let Some(sortie) = &parsed.sortie {
-        println!("{sortie}");
+    if parsed.statut != "pending" {
+        print_outcome(&parsed);
+        return Ok(parsed.code_retour as u8);
     }
-    if let Some(raison) = &parsed.raison {
-        eprintln!("{raison}");
+
+    // Pending — block on the operator's decision, told by id.
+    println!("{}", waiting_line(parsed.id.as_deref()));
+    match wait_for_approval(
+        || poll_status(&client, args, &key),
+        || tokio::time::sleep(APPROVAL_POLL),
+    )
+    .await?
+    .as_str()
+    {
+        // granted — relaunch /command exactly as a manual retry would; the
+        // gateway executes through the grant and this response is final.
+        "granted" => {
+            let parsed = post_command(&client, args, &key).await?;
+            print_outcome(&parsed);
+            Ok(parsed.code_retour as u8)
+        }
+        "declined" => {
+            eprintln!("[approval declined]");
+            Ok(ExitCode::Refused.code() as u8)
+        }
+        "expired" => {
+            eprintln!("[approval request expired]");
+            Ok(ExitCode::ApprovalRequired.code() as u8)
+        }
+        // wait_for_approval only ever returns granted, declined or expired.
+        other => unreachable!("wait_for_approval statut: {other}"),
     }
-    Ok(parsed.code_retour as u8)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
 
     fn temp_key(mode: u32) -> std::path::PathBuf {
         // macOS clock ticks are coarse — nanos alone collide between parallel tests
@@ -181,5 +305,199 @@ mod tests {
         let err = run(&args(&key)).await.expect_err("garbage key must fail");
         assert!(err.to_string().contains("cannot load agent key"));
         let _ = std::fs::remove_file(key);
+    }
+
+    #[test]
+    fn waiting_line_carries_the_id_or_stands_alone_for_legacy() {
+        assert_eq!(
+            waiting_line(Some("a7f2-9c3d")),
+            "[waiting approval a7f2-9c3d]"
+        );
+        assert_eq!(waiting_line(None), "[waiting approval]");
+    }
+
+    /// Poll script: instant sleeps, canned statuts — the loop logic without
+    /// a gateway or wall-clock waiting.
+    struct PollScript {
+        statuts: std::collections::VecDeque<Result<String, ClientError>>,
+        polls: Arc<Mutex<usize>>,
+    }
+
+    fn scripted(statuts: &[&str]) -> PollScript {
+        PollScript {
+            statuts: statuts.iter().map(|s| Ok((*s).to_string())).collect(),
+            polls: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    impl PollScript {
+        fn poll(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, ClientError>> + Send>> {
+            let next = self.statuts.pop_front().expect("script exhausted");
+            *self.polls.lock().unwrap() += 1;
+            Box::pin(async move { next })
+        }
+    }
+
+    async fn no_sleep() {}
+
+    #[tokio::test]
+    async fn wait_loop_polls_pending_then_returns_granted() {
+        let mut script = scripted(&["pending", "pending", "granted"]);
+        let statut = wait_for_approval(|| script.poll(), no_sleep)
+            .await
+            .expect("granted");
+        assert_eq!(statut, "granted");
+        assert_eq!(*script.polls.lock().unwrap(), 3, "pending keeps polling");
+    }
+
+    #[tokio::test]
+    async fn wait_loop_returns_declined_and_expired() {
+        let mut script = scripted(&["pending", "declined"]);
+        assert_eq!(
+            wait_for_approval(|| script.poll(), no_sleep).await.unwrap(),
+            "declined"
+        );
+        let mut script = scripted(&["expired"]);
+        assert_eq!(
+            wait_for_approval(|| script.poll(), no_sleep).await.unwrap(),
+            "expired"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_loop_propagates_poll_failure() {
+        let mut script = PollScript {
+            statuts: std::collections::VecDeque::from(vec![
+                Ok("pending".to_string()),
+                Err(ClientError::Connexion("gateway down".into())),
+            ]),
+            polls: Arc::new(Mutex::new(0)),
+        };
+        let err = wait_for_approval(|| script.poll(), no_sleep)
+            .await
+            .expect_err("a failed poll must not loop forever");
+        assert!(err.to_string().contains("gateway down"));
+    }
+
+    /// A raw-socket fake gateway: canned bodies in order, paths recorded —
+    /// the whole run() flow incl. the second `/command` POST is real HTTP.
+    async fn fake_gateway(
+        bodies: Vec<&'static str>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::path::PathBuf) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let key_path = std::env::temp_dir().join(format!(
+            "agentgate-test-live-key-{}-{}.pem",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let key = PrivateKey::random(&mut rand_core::OsRng, Algorithm::Ed25519).expect("keygen");
+        let pem = key.to_openssh(ssh_key::LineEnding::LF).expect("openssh");
+        std::fs::write(&key_path, pem.as_bytes()).expect("write key");
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let seen_task = seen.clone();
+        tokio::spawn(async move {
+            let mut queue = std::collections::VecDeque::from(bodies);
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                // shortcut: one 4 KiB read fits a signed body — read to EOF when bodies grow
+                let _ = sock.read(&mut buf).await;
+                let head = String::from_utf8_lossy(&buf)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("?").to_string();
+                seen_task.lock().unwrap().push(path);
+                let body = queue
+                    .pop_front()
+                    .unwrap_or(r#"{"statut":"error","code_retour":9}"#);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        (format!("http://{addr}"), seen, key_path)
+    }
+
+    #[tokio::test]
+    async fn pending_then_granted_relaunches_command_and_executes() {
+        let (gateway, seen, key_path) = fake_gateway(vec![
+            r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#,
+            r#"{"statut":"granted"}"#,
+            r#"{"statut":"executed","sortie":"hello","code_retour":0}"#,
+        ])
+        .await;
+        let mut args = args(&key_path);
+        args.gateway = gateway;
+        let code = run(&args).await.expect("run must resolve");
+        assert_eq!(code, 0, "granted → second /command executes");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["/command", "/status", "/command"],
+            "pending → poll → relaunch, in order"
+        );
+        let _ = std::fs::remove_file(key_path);
+    }
+
+    #[tokio::test]
+    async fn pending_then_declined_exits_six() {
+        let (gateway, seen, key_path) = fake_gateway(vec![
+            r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#,
+            r#"{"statut":"declined"}"#,
+        ])
+        .await;
+        let mut args = args(&key_path);
+        args.gateway = gateway;
+        // the [approval declined] mark goes to stderr — the code is the proof here
+        let code = run(&args).await.expect("declined resolves the wait");
+        assert_eq!(code, 6);
+        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/status"]);
+        let _ = std::fs::remove_file(key_path);
+    }
+
+    #[tokio::test]
+    async fn pending_then_expired_exits_seven() {
+        let (gateway, seen, key_path) = fake_gateway(vec![
+            r#"{"statut":"pending","code_retour":7}"#,
+            r#"{"statut":"expired"}"#,
+        ])
+        .await;
+        let mut args = args(&key_path);
+        args.gateway = gateway;
+        let code = run(&args).await.expect("expired resolves the wait");
+        assert_eq!(code, 7);
+        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/status"]);
+        let _ = std::fs::remove_file(key_path);
+    }
+
+    #[tokio::test]
+    async fn executed_response_is_untouched_by_the_wait() {
+        let (gateway, seen, key_path) = fake_gateway(vec![
+            r#"{"statut":"executed","sortie":"hello","code_retour":0}"#,
+        ])
+        .await;
+        let mut args = args(&key_path);
+        args.gateway = gateway;
+        assert_eq!(run(&args).await.expect("L1-style run"), 0);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["/command"],
+            "no poll, no relaunch"
+        );
+        let _ = std::fs::remove_file(key_path);
     }
 }

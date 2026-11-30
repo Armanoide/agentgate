@@ -704,6 +704,7 @@ dependencies = [
  "chrono",
  "engine",
  "redis",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "tracing",

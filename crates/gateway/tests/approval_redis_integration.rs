@@ -85,6 +85,7 @@ signer_socket = "/run/agentgate/signer.sock"
 
 fn request(command_raw: &str) -> ApprovalRequest {
     ApprovalRequest {
+        id: None,
         agent: "harnessA".into(),
         target_host: "machineA".into(),
         family: "docker restart".into(),
@@ -186,4 +187,38 @@ async fn approval_request_lifecycle_against_sandbox() {
         .delete("harnessA", "docker restart", "machineA")
         .await
         .expect("delete is idempotent");
+
+    // 4. the id→scope mapping: NX insert, resolve, delete on resolution
+    assert_eq!(store.mapping_get("a7f2-9c3d").await.expect("get"), None);
+    assert!(
+        store
+            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping create"),
+        "first insert must succeed"
+    );
+    assert!(
+        !store
+            .mapping_create("a7f2-9c3d", "harnessB", "cat", "machineB")
+            .await
+            .expect("mapping create"),
+        "a colliding id must not overwrite"
+    );
+    assert_eq!(
+        store.mapping_get("a7f2-9c3d").await.expect("get"),
+        Some((
+            "harnessA".into(),
+            "docker restart".into(),
+            "machineA".into()
+        ))
+    );
+    store
+        .mapping_delete("a7f2-9c3d")
+        .await
+        .expect("mapping delete");
+    assert_eq!(store.mapping_get("a7f2-9c3d").await.expect("get"), None);
+    store
+        .mapping_delete("a7f2-9c3d")
+        .await
+        .expect("mapping delete is idempotent");
 }

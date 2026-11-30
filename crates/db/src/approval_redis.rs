@@ -8,7 +8,7 @@ use engine::config::GatewayConfig;
 use engine::error::CoreError;
 use engine::model::ApprovalRequest;
 use engine::ports::ApprovalStore;
-use engine::request::{decode_request, encode_request, request_key};
+use engine::request::{decode_request, encode_request, request_id_key, request_key};
 use redis::AsyncConnectionConfig;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -107,6 +107,68 @@ impl ApprovalStore for RedisApprovalStore {
             .map_err(|e| CoreError::RequestStore(format!("redis DEL: {e}")))?;
         Ok(())
     }
+
+    // The id→scope mapping is the CLI's by-id lookup — one key per open
+    // request, deleted on resolution so an id can never approve twice.
+    async fn mapping_create(
+        &self,
+        id: &str,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<bool, CoreError> {
+        let mut conn = self.connect().await?;
+        let body =
+            serde_json::json!({ "agent": agent, "family": family, "target_host": target_host });
+        // NX: a colliding id never overwrites the live mapping of another request.
+        let created: Option<String> = redis::cmd("SET")
+            .arg(request_id_key(id))
+            .arg(body.to_string())
+            .arg("NX")
+            .arg("EX")
+            .arg(SAFETY_TTL_SECS)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| CoreError::RequestStore(format!("redis SET mapping: {e}")))?;
+        Ok(created.is_some())
+    }
+
+    async fn mapping_get(&self, id: &str) -> Result<Option<(String, String, String)>, CoreError> {
+        let mut conn = self.connect().await?;
+        let raw: Option<String> = redis::cmd("GET")
+            .arg(request_id_key(id))
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| CoreError::RequestStore(format!("redis GET mapping: {e}")))?;
+        // a corrupt mapping reads as unknown — the caller refuses honestly
+        let Ok(value) = raw
+            .map(|v| serde_json::from_str::<serde_json::Value>(&v))
+            .transpose()
+        else {
+            return Ok(None);
+        };
+        let Some(value) = value else { return Ok(None) };
+        let scope = ["agent", "family", "target_host"].map(|field| {
+            value
+                .get(field)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
+        match scope {
+            [Some(agent), Some(family), Some(host)] => Ok(Some((agent, family, host))),
+            _ => Ok(None),
+        }
+    }
+
+    async fn mapping_delete(&self, id: &str) -> Result<(), CoreError> {
+        let mut conn = self.connect().await?;
+        redis::cmd("DEL")
+            .arg(request_id_key(id))
+            .query_async::<()>(&mut conn)
+            .await
+            .map_err(|e| CoreError::RequestStore(format!("redis DEL mapping: {e}")))?;
+        Ok(())
+    }
 }
 
 /// Factory mirroring `build_grant_store` — not wired into the binary yet.
@@ -121,6 +183,7 @@ mod tests {
 
     fn request() -> ApprovalRequest {
         ApprovalRequest {
+            id: None,
             agent: "harnessA".into(),
             target_host: "machineA".into(),
             family: "docker restart".into(),

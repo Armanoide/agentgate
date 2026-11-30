@@ -45,6 +45,14 @@ pub async fn run_deny(
         .delete(&args.agent, &args.family, &args.host)
         .await
         .map_err(ApproveError::Store)?;
+    // The id dies with the request — whatever form the operator typed, a dead
+    // scope must not leave a live id that could resolve the next request.
+    if let Some(id) = &request.id {
+        approvals
+            .mapping_delete(id)
+            .await
+            .map_err(ApproveError::Store)?;
+    }
     Ok(format!("denied: {}", args.reason))
 }
 
@@ -58,6 +66,7 @@ mod tests {
 
     fn fixture_request() -> engine::model::ApprovalRequest {
         engine::model::ApprovalRequest {
+            id: None,
             agent: "harnessA".into(),
             target_host: "machineA".into(),
             family: "docker restart".into(),
@@ -198,5 +207,110 @@ mod tests {
                 .is_none(),
             "the invalidated request is deleted"
         );
+    }
+
+    /// The by-id deny path exactly as the CLI wiring runs it: resolve, deny,
+    /// close request AND mapping.
+    #[tokio::test]
+    async fn deny_by_id_resolves_scope_and_deletes_request_and_mapping() {
+        let approvals = FakeApprovalStore::default();
+        let logs = FakeLogStore::default();
+        let mut request = fixture_request();
+        request.id = Some("b1c2-d3e4".into());
+        approvals
+            .create(&request, Duration::from_secs(300))
+            .await
+            .expect("create");
+        approvals
+            .mapping_create("b1c2-d3e4", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping");
+
+        let (_id, agent, family, host) =
+            crate::resolve_scope(&approvals, "deny", &["b1c2-d3e4".into()])
+                .await
+                .expect("id resolves to its scope");
+        let args = DenyArgs {
+            agent: agent.clone(),
+            family: family.clone(),
+            host: host.clone(),
+            reason: "test deny path".into(),
+        };
+        let message = run_deny(&approvals, &logs, &args, "", "operatorA")
+            .await
+            .expect("deny by id");
+        assert_eq!(message, "denied: test deny path");
+
+        let decisions = logs.decisions();
+        assert_eq!(decisions.len(), 1, "one decision row");
+        assert_eq!(decisions[0].outcome, DecisionOutcome::Denied);
+        assert_eq!(decisions[0].reason, Some("test deny path".to_string()));
+        assert!(
+            approvals
+                .get(&agent, &family, &host)
+                .await
+                .unwrap()
+                .is_none(),
+            "the request is deleted"
+        );
+        assert_eq!(
+            approvals.mapping_get("b1c2-d3e4").await.unwrap(),
+            None,
+            "the id is dead after the denial"
+        );
+    }
+
+    /// The legacy scope form on a request that DOES carry an id: the mapping
+    /// must die too, or the dead id resolves the next request on the scope.
+    #[tokio::test]
+    async fn deny_by_legacy_scope_still_kills_the_requests_mapping() {
+        let approvals = FakeApprovalStore::default();
+        let logs = FakeLogStore::default();
+        let mut request = fixture_request();
+        request.id = Some("b1c2-d3e4".into());
+        approvals
+            .create(&request, Duration::from_secs(300))
+            .await
+            .expect("create");
+        approvals
+            .mapping_create("b1c2-d3e4", "harnessA", "docker restart", "machineA")
+            .await
+            .expect("mapping");
+
+        run_deny(&approvals, &logs, &deny_args(), "", "operatorA")
+            .await
+            .expect("deny by scope");
+
+        assert_eq!(
+            approvals.mapping_get("b1c2-d3e4").await.unwrap(),
+            None,
+            "the id is dead even though the operator never typed it"
+        );
+    }
+
+    #[tokio::test]
+    async fn deny_by_unknown_id_refuses_and_journals_nothing() {
+        let approvals = FakeApprovalStore::default();
+        let logs = FakeLogStore::default();
+
+        let err = crate::resolve_scope(&approvals, "deny", &["dead-beef".into()])
+            .await
+            .expect_err("unknown id — refuse");
+        assert!(matches!(err, ApproveError::Refused(_)));
+        assert_eq!(err.exit_code(), 6);
+        assert!(logs.decisions().is_empty(), "nothing journaled");
+    }
+
+    #[tokio::test]
+    async fn deny_wrong_arity_is_a_usage_error() {
+        let approvals = FakeApprovalStore::default();
+        let err = crate::resolve_scope(&approvals, "deny", &[])
+            .await
+            .expect_err("no positionals — usage");
+        assert!(matches!(err, ApproveError::Usage(_)));
+        assert_eq!(err.exit_code(), 2);
+        assert!(err
+            .message()
+            .contains("agentgate deny <request-id> | <agent> <family> <host>"));
     }
 }

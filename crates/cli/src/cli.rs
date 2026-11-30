@@ -39,18 +39,28 @@ pub enum Commands {
         gateway_ca: Option<String>,
     },
     /// Approve an open request (human fallback, terminal).
+    #[command(override_usage = "agentgate approve <request-id> | <agent> <family> <host>")]
     Approve {
-        agent: String,
-        family: String,
-        host: String,
+        /// Request id (xxxx-xxxx), or the legacy scope: agent family host.
+        #[arg(required = true, num_args = 1..=3)]
+        targets: Vec<String>,
+        /// Path to the gateway TOML config (default: $AGENTGATE_CONFIG or /etc/agentgate/gateway.toml)
+        #[arg(long)]
+        config: Option<String>,
     },
     /// Deny an open request with a motif (human fallback, terminal).
+    #[command(
+        override_usage = "agentgate deny <request-id> | <agent> <family> <host> --reason <motif>"
+    )]
     Deny {
-        agent: String,
-        family: String,
-        host: String,
+        /// Request id (xxxx-xxxx), or the legacy scope: agent family host.
+        #[arg(required = true, num_args = 1..=3)]
+        targets: Vec<String>,
         /// The denial motif.
         #[arg(long)]
         reason: String,
+        /// Path to the gateway TOML config (default: $AGENTGATE_CONFIG or /etc/agentgate/gateway.toml)
+        #[arg(long)]
+        config: Option<String>,
     },
 }

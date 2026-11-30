@@ -16,12 +16,21 @@ pub fn request_key(agent: &str, family: &str, target_host: &str) -> String {
     format!("agentgate:request:{agent}:{family}:{target_host}")
 }
 
+/// Storage key of the id→scope mapping — the CLI's by-id lookup. It lives
+/// exactly as long as the request it points at: deleted on resolution.
+pub fn request_id_key(id: &str) -> String {
+    format!("agentgate:request-id:{id}")
+}
+
 /// Wire schema of a stored request — explicit here so the console parses
 /// exactly these fields, independent of how the domain struct evolves.
 /// `expires_at` (epoch seconds) is the honest expiry: the request lives
 /// inside the store's safety TTL but lapses at `expires_at`.
 #[derive(Serialize, Deserialize)]
 struct RequestJson<'a> {
+    /// Absent on legacy requests created before ids existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
     agent: &'a str,
     target_host: &'a str,
     family: &'a str,
@@ -38,6 +47,7 @@ pub fn decode_request(value: &str) -> Result<(ApprovalRequest, u64), CoreError> 
         .map_err(|e| CoreError::RequestStore(format!("request json: {e}")))?;
     Ok((
         ApprovalRequest {
+            id: json.id.map(str::to_string),
             agent: json.agent.to_string(),
             target_host: json.target_host.to_string(),
             family: json.family.to_string(),
@@ -53,6 +63,7 @@ pub fn decode_request(value: &str) -> Result<(ApprovalRequest, u64), CoreError> 
 pub fn encode_request(request: &ApprovalRequest, expires_at: u64) -> String {
     // every field serializes to JSON — expect is a proof, not a risk
     serde_json::to_string(&RequestJson {
+        id: request.id.as_deref(),
         agent: &request.agent,
         target_host: &request.target_host,
         family: &request.family,
@@ -70,6 +81,7 @@ mod tests {
 
     fn request() -> ApprovalRequest {
         ApprovalRequest {
+            id: None,
             agent: "harnessA".into(),
             target_host: "machineA".into(),
             family: "docker restart".into(),
@@ -90,6 +102,33 @@ mod tests {
             request_key("harnessA", "docker restart", "machineA"),
             "agentgate:request:harnessA:docker restart:machineA"
         );
+    }
+
+    #[test]
+    fn id_key_maps_the_by_id_lookup() {
+        assert_eq!(
+            request_id_key("a7f2-9c3d"),
+            "agentgate:request-id:a7f2-9c3d"
+        );
+    }
+
+    #[test]
+    fn decode_roundtrip_with_id() {
+        let mut request = request();
+        request.id = Some("a7f2-9c3d".into());
+        let encoded = encode_request(&request, 1_700_000_300);
+        assert!(encoded.starts_with(r#"{"id":"a7f2-9c3d""#), "{encoded}");
+        let (decoded, _) = decode_request(&encoded).expect("valid json");
+        assert_eq!(decoded.id.as_deref(), Some("a7f2-9c3d"));
+    }
+
+    #[test]
+    fn decode_tolerates_missing_id_for_legacy_requests() {
+        // a request stored before ids existed must still decode — id: None
+        let legacy = encode_request(&request(), 1_700_000_300);
+        assert!(!legacy.contains("\"id\""), "{legacy}");
+        let (decoded, _) = decode_request(&legacy).expect("legacy json must decode");
+        assert_eq!(decoded.id, None);
     }
 
     #[test]

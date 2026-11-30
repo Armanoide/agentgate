@@ -204,6 +204,7 @@ async fn fake_grant_store_expires_after_ttl() {
 
 fn approval_request(family: &str) -> ApprovalRequest {
     ApprovalRequest {
+        id: None,
         agent: "harnessA".into(),
         target_host: "machineA".into(),
         family: family.into(),
@@ -300,6 +301,43 @@ async fn fake_approval_store_requests_returns_only_live_ones() {
     let requests = store.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].family, "docker restart");
+}
+
+#[tokio::test]
+async fn fake_approval_store_mapping_resolves_and_closes() {
+    let store = FakeApprovalStore::default();
+
+    assert_eq!(store.mapping_get("a7f2-9c3d").await.unwrap(), None);
+    assert!(
+        store
+            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .await
+            .unwrap(),
+        "first insert must succeed"
+    );
+    assert!(
+        !store
+            .mapping_create("a7f2-9c3d", "harnessB", "cat", "machineB")
+            .await
+            .unwrap(),
+        "a colliding id is refused, never overwritten"
+    );
+    assert_eq!(
+        store.mapping_get("a7f2-9c3d").await.unwrap(),
+        Some((
+            "harnessA".into(),
+            "docker restart".into(),
+            "machineA".into()
+        ))
+    );
+
+    store.mapping_delete("a7f2-9c3d").await.unwrap();
+    assert_eq!(store.mapping_get("a7f2-9c3d").await.unwrap(), None);
+    store.mapping_delete("a7f2-9c3d").await.unwrap();
+    assert!(
+        store.mapping_delete("ghost-id").await.is_ok(),
+        "delete is idempotent"
+    );
 }
 
 fn logged(
