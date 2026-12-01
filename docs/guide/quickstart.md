@@ -17,10 +17,11 @@ Get a gateway, a signer and one agent command running end to end.
 cargo build --release
 ```
 
-Two binaries come out of it:
+Three binaries come out of it:
 
 - `target/release/agentgate` — gateway daemon (`serve`), agent client (`run`) and the operator's `approve` / `deny`.
 - `target/release/agentgate-signer` — the signing process, run under its own Unix user.
+- `target/release/agentgate-mcp` — the MCP server exposing the `run` tool (see [MCP approval surface](#mcp-approval-surface)).
 
 ## Configure the gateway
 
@@ -113,6 +114,22 @@ agentgate deny a7f2-9c3d --reason "not today"
 Approval places a **grant** for (agent, family, host) with a 2-hour TTL and journals the decision under `$USER`; the waiting client then re-submits the command and it executes. Denial journals the refusal with your reason and the client exits 6. If nobody answers, the request expires after 5 minutes and the client exits 7 — resubmit to ask again.
 
 `approve` / `deny` also accept the explicit scope form: `agentgate approve <agent> <family> <host>`.
+
+## Install (agentgate-mcp)
+
+One-liner — script hosted in this public repo, pinned to the release tag (the one-liner becomes live from the tag that contains this script; use the checkout path meanwhile):
+
+```sh
+curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/v0.1.0-alpha.1/install-mcp.sh | sh
+```
+
+or, from a checkout:
+
+```sh
+./install-mcp.sh
+```
+
+Both forms download the tagged source into a scratch dir under `/tmp` (removed on exit), build the `agentgate-mcp` crate and install it to `~/.cargo/bin/agentgate-mcp` (make sure `~/.cargo/bin` is on your `PATH`). No root, no repo checkout required. Set `AGENTGATE_TAG` to pin a different tag (default `v0.1.0-alpha.1`). Once the crate is published on crates.io, `cargo install agentgate-mcp` will be the equivalent one-command install.
 
 ## MCP approval surface
 

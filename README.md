@@ -21,6 +21,8 @@ This produces three binaries: `agentgate` (gateway daemon, agent client, approve
 
 Docker image: `armanoide/agentgate:latest` — the two gateway binaries, multi-arch (linux/amd64 + linux/arm64).
 
+Install the MCP server (`agentgate-mcp`): `curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/v0.1.0-alpha.1/install-mcp.sh | sh` — one-liner, pinned to the tag (live from the first release that contains it). From a checkout: `./install-mcp.sh` (same behavior — downloads the tag into `/tmp`). No root, no download.
+
 Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/gateway.example.toml`](config/gateway.example.toml) and [`config/signer.example.toml`](config/signer.example.toml) for the two configuration files.
 
 ## Documentation
