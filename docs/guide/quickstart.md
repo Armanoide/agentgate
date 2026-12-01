@@ -135,18 +135,27 @@ Both forms download the tagged source into a scratch dir under `/tmp` (removed o
 
 `agentgate-mcp` — an MCP server that exposes one tool, `run(commande, cible, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
 
-Enrollment in the project's `.opencode/opencode.json` (project-local, no secrets):
+Enrollment is machine-local in the global opencode config (`~/.config/opencode/opencode.json`) — the environment block carries the machine-specific gateway URL, key/cert paths and operator identity, so it never belongs in a shared or public repository:
 
-```json
+```jsonc
 {
   "mcp": {
     "agentgate": {
       "type": "local",
-      "command": ["agentgate-mcp"]
+      "command": ["agentgate-mcp"],
+      "environment": {
+        "AGENTGATE_GATEWAY_URL": "https://<your-gateway-host>:8443",
+        "AGENTGATE_AGENT_KEY": "<path/to/agent-key>",
+        "AGENTGATE_GATEWAY_CA": "<path/to/gateway-ca>",
+        "AGENTGATE_CONFIG": "<path/to/gateway.toml>",
+        "USER": "<operator>"
+      }
     }
   }
 }
 ```
+
+The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — the gateway trusts whatever the operator stamps in it.
 
 The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional); it refuses to start without them, exits with code 2. `AGENTGATE_CONFIG` selects the gateway config (default `/etc/agentgate/gateway.toml`).
 

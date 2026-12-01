@@ -1,9 +1,0 @@
-{
-  "mcp": {
-    "agentgate": {
-      "type": "local",
-      "command": ["agentgate-mcp"],
-      "enabled": true
-    }
-  }
-}
