@@ -9,6 +9,9 @@ env:
   REGISTRY: docker.io
   IMAGE_NAME: armanoide/agentgate
 
+permissions:
+  contents: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -43,3 +46,18 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          body: |
+            ## Docker image
+
+            ```bash
+            docker pull armanoide/agentgate:${{ github.ref_name }}
+            ```
+
+            Also available as `armanoide/agentgate:latest`
+
+            [View on Docker Hub](https://hub.docker.com/r/armanoide/agentgate)
+          generate_release_notes: false

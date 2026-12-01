@@ -14,15 +14,18 @@ RUN cargo build --release --locked --bin agentgate --bin agentgate-signer
 # Cargo.lock has no openssl-sys), so no OpenSSL runtime package is needed.
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /workspace/target/release/agentgate /usr/local/bin/agentgate
 COPY --from=builder /workspace/target/release/agentgate-signer /usr/local/bin/agentgate-signer
 
 # MIT — see LICENSE.
-LABEL org.opencontainers.image.source="https://github.com/Armanoide/agentgate" \
+LABEL org.opencontainers.image.title="AgentGate" \
+      org.opencontainers.image.source="https://github.com/Armanoide/agentgate" \
       org.opencontainers.image.description="SSH gateway for AI agents with human approval: gateway daemon and separate signing process" \
       org.opencontainers.image.licenses="MIT"
 
 EXPOSE 8443
-# No ENTRYPOINT/CMD — the deployment (docker-compose.yml) passes the command.
+# tini as PID 1 — reaps zombies and forwards signals.
+# No CMD — the deployment passes the command; tini forwards it.
+ENTRYPOINT ["/usr/bin/tini", "--"]
