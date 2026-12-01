@@ -114,6 +114,27 @@ Approval places a **grant** for (agent, family, host) with a 2-hour TTL and jour
 
 `approve` / `deny` also accept the explicit scope form: `agentgate approve <agent> <family> <host>`.
 
+## MCP approval surface
+
+`agentgate-mcp` — an MCP server that exposes one tool, `run(commande, cible, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
+
+Enrollment in the project's `.opencode/opencode.json` (project-local, no secrets):
+
+```json
+{
+  "mcp": {
+    "agentgate": {
+      "type": "local",
+      "command": ["agentgate-mcp"]
+    }
+  }
+}
+```
+
+The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional); it refuses to start without them, exits with code 2. `AGENTGATE_CONFIG` selects the gateway config (default `/etc/agentgate/gateway.toml`).
+
+The key (`AGENTGATE_AGENT_KEY`) must be owner-only and Ed25519 — the client refuses anything else. The server is a thin façade: classification, grants, journal and enforcement stay gateway-side. An approval decided in the form is written through the same CLI approve/deny path (grant, journal, hash chain) — the TTL is the same 5 minutes as the CLI flow.
+
 ## Exit codes
 
 | Code | Meaning |

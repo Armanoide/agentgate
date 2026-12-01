@@ -4,6 +4,7 @@ SSH gateway for AI agents with human approval. Agents connect only to the gatewa
 
 - **Reads go through.** Known consultation commands (`df -h`, `docker ps`, `git log`) are classified L1 and executed automatically.
 - **Writes need approval.** Anything sensitive (L2) or unknown/destructive (L3) creates a time-boxed approval request; the operator approves or denies it from the terminal.
+- **Approval is in-session for the AI.** The `agentgate-mcp` server lets opencode call the gateway through MCP — L2/L3 commands open a native approval form in the session; the agent never sees or answers it.
 - **No agent holds persistent secrets.** Agents sign requests with their own Ed25519 key; SSH access on targets uses throwaway certificates (10-minute TTL) minted by OpenBao. The gateway itself holds no approval key — a separate signer process refuses to sign without a valid grant.
 
 ## Status
@@ -16,9 +17,9 @@ SSH gateway for AI agents with human approval. Agents connect only to the gatewa
 cargo build --release
 ```
 
-This produces two binaries: `agentgate` (gateway daemon, agent client, approve/deny) and `agentgate-signer` (the signing process).
+This produces three binaries: `agentgate` (gateway daemon, agent client, approve/deny), `agentgate-signer` (the signing process) and `agentgate-mcp` (MCP server exposing one `run` tool).
 
-Docker image: `armanoide/agentgate:latest` — both binaries, multi-arch (linux/amd64 + linux/arm64).
+Docker image: `armanoide/agentgate:latest` — the two gateway binaries, multi-arch (linux/amd64 + linux/arm64).
 
 Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/gateway.example.toml`](config/gateway.example.toml) and [`config/signer.example.toml`](config/signer.example.toml) for the two configuration files.
 
@@ -26,6 +27,7 @@ Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/ga
 
 - [docs/README.md](docs/README.md) — documentation index: architecture, configuration, threat model, FAQ.
 - [docs/commands.md](docs/commands.md) — terse examples for every command.
+- [docs/guide/quickstart.md](docs/guide/quickstart.md) — full guide: build, config, approval flow, MCP approval surface.
 
 ## License
 
