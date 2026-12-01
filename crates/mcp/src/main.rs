@@ -2,7 +2,7 @@
 //! root only: env + config + real stores, then serve. Diagnostics go to
 //! stderr — stdout is the MCP channel and must carry protocol frames only.
 
-use mcp::{AgentGateMcp, Gateway};
+use agentgate_mcp::{AgentGateMcp, Gateway};
 use rmcp::{transport::stdio, ServiceExt};
 use std::process::ExitCode;
 use std::sync::Arc;

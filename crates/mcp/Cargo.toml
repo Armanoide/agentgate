@@ -1,5 +1,5 @@
 [package]
-name = "mcp"
+name = "agentgate-mcp"
 version.workspace = true
 edition.workspace = true
 
