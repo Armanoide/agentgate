@@ -7,4 +7,7 @@ mod run;
 mod signing;
 
 pub use error::ClientError;
-pub use run::{run, RunArgs};
+pub use run::{build_client, load_key, post_command, run, RunArgs};
+
+// Re-exported so front-ends (mcp) parse gateway answers without naming engine.
+pub use engine::wire::CommandResponse;

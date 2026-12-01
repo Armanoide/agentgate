@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::error::ClientError;
 use crate::signing::signature_header;
 use engine::model::ExitCode;
-use engine::wire::SignedBody;
+use engine::wire::{CommandResponse, SignedBody};
 
 /// Everything the client needs for one submission.
 pub struct RunArgs {
@@ -27,16 +27,29 @@ pub struct RunArgs {
     pub user: String,
 }
 
-/// The gateway's response envelope. `statut` drives the wait loop; the agent
-/// sees `sortie`/`raison` and `code_retour`. `id` rides on pending responses.
-#[derive(Deserialize)]
-struct CommandResponse {
-    statut: String,
-    sortie: Option<String>,
-    raison: Option<String>,
-    code_retour: i32,
-    #[serde(default)]
-    id: Option<String>,
+/// Load the agent key — owner-only mode enforced, Ed25519 only (the signer's
+/// loose-key refusal, mirrored: a reachable key is a reachable agent).
+pub fn load_key(path: &std::path::Path) -> Result<PrivateKey, ClientError> {
+    let pem = std::fs::read_to_string(path).map_err(|e| {
+        ClientError::Usage(format!("cannot load agent key {}: {e}", path.display()))
+    })?;
+    let metadata = std::fs::metadata(path).map_err(|e| {
+        ClientError::Usage(format!("cannot load agent key {}: {e}", path.display()))
+    })?;
+    use std::os::unix::fs::PermissionsExt;
+    if metadata.permissions().mode() & 0o077 != 0 {
+        return Err(ClientError::Usage(format!(
+            "agent key {} must be owner-only (chmod 600)",
+            path.display()
+        )));
+    }
+    let key = PrivateKey::from_openssh(&pem).map_err(|e| {
+        ClientError::Usage(format!("cannot load agent key {}: {e}", path.display()))
+    })?;
+    if key.algorithm() != Algorithm::Ed25519 {
+        return Err(ClientError::Usage("agent key must be Ed25519".into()));
+    }
+    Ok(key)
 }
 
 /// The `/status` poll answer — `granted` / `pending` / `expired` / `declined`
@@ -59,7 +72,7 @@ fn waiting_line(id: Option<&str>) -> String {
 
 /// One reqwest::Client build path — system roots by default, or only the
 /// pinned CA when the caller passes one (system roots disabled, not weakened).
-fn build_client(gateway_ca: Option<&str>) -> Result<reqwest::Client, ClientError> {
+pub fn build_client(gateway_ca: Option<&str>) -> Result<reqwest::Client, ClientError> {
     let builder = reqwest::Client::builder();
     let Some(path) = gateway_ca else {
         return builder
@@ -99,7 +112,7 @@ fn signed_body(key: &PrivateKey, args: &RunArgs) -> Result<(Vec<u8>, String), Cl
 }
 
 /// POST /command and parse the envelope.
-async fn post_command(
+pub async fn post_command(
     client: &reqwest::Client,
     args: &RunArgs,
     key: &PrivateKey,
@@ -195,26 +208,7 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
         return Err(ClientError::Usage("agent key path is empty".into()));
     }
 
-    let pem = std::fs::read_to_string(&args.agent_key).map_err(|e| {
-        ClientError::Usage(format!("cannot load agent key {}: {e}", args.agent_key))
-    })?;
-    // mirror the signer's loose-key refusal — a reachable key is a reachable agent
-    let metadata = std::fs::metadata(&args.agent_key).map_err(|e| {
-        ClientError::Usage(format!("cannot load agent key {}: {e}", args.agent_key))
-    })?;
-    use std::os::unix::fs::PermissionsExt;
-    if metadata.permissions().mode() & 0o077 != 0 {
-        return Err(ClientError::Usage(format!(
-            "agent key {} must be owner-only (chmod 600)",
-            args.agent_key
-        )));
-    }
-    let key = PrivateKey::from_openssh(&pem).map_err(|e| {
-        ClientError::Usage(format!("cannot load agent key {}: {e}", args.agent_key))
-    })?;
-    if key.algorithm() != Algorithm::Ed25519 {
-        return Err(ClientError::Usage("agent key must be Ed25519".into()));
-    }
+    let key = load_key(std::path::Path::new(&args.agent_key))?;
 
     let client = build_client(args.gateway_ca.as_deref())?;
     let parsed = post_command(&client, args, &key).await?;

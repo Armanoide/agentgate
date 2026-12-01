@@ -1,0 +1,25 @@
+[package]
+name = "mcp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "agentgate-mcp"
+path = "src/main.rs"
+
+[dependencies]
+engine = { workspace = true }
+cli = { path = "../cli" }
+client = { workspace = true }
+db = { path = "../db" }
+rmcp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ssh-key = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+rand_core = { workspace = true }
+
+[dev-dependencies]
+fakes = { workspace = true }
