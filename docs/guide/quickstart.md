@@ -117,10 +117,10 @@ Approval places a **grant** for (agent, family, host) with a 2-hour TTL and jour
 
 ## Install (agentgate-mcp)
 
-One-liner — script hosted in this public repo, pinned to the release tag (the one-liner becomes live from the tag that contains this script; use the checkout path meanwhile):
+One-liner — script hosted on `main` in this public repo. It auto-detects the latest `v0.1.0-alpha.*` tag from origin and builds that source (the one-liner becomes live on `main` once this script is merged there; use the checkout path meanwhile):
 
 ```sh
-curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/v0.1.0-alpha.1/install-mcp.sh | sh
+curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh
 ```
 
 or, from a checkout:
@@ -129,7 +129,7 @@ or, from a checkout:
 ./install-mcp.sh
 ```
 
-Both forms download the tagged source into a scratch dir under `/tmp` (removed on exit), build the `agentgate-mcp` crate and install it to `~/.cargo/bin/agentgate-mcp` (make sure `~/.cargo/bin` is on your `PATH`). No root, no repo checkout required. Set `AGENTGATE_TAG` to pin a different tag (default `v0.1.0-alpha.1`). Once the crate is published on crates.io, `cargo install agentgate-mcp` will be the equivalent one-command install.
+Both forms download the tagged source into a scratch dir under `/tmp` (removed on exit), build the `agentgate-mcp` crate and install it to `~/.cargo/bin/agentgate-mcp` (make sure `~/.cargo/bin` is on your `PATH`). No root, no repo checkout required. Set `AGENTGATE_TAG` to pin a different tag (default: latest `v0.1.0-alpha.*` tag, auto-detected from origin). Once the crate is published on crates.io, `cargo install agentgate-mcp` will be the equivalent one-command install.
 
 ## MCP approval surface
 
