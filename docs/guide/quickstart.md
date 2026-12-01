@@ -1,0 +1,133 @@
+# Quickstart
+
+Get a gateway, a signer and one agent command running end to end.
+
+## Prerequisites
+
+- **Rust 1.89+** (the workspace pins `rust-version = "1.89"`).
+- **Postgres 16** — the command/decision journal.
+- **Redis** — grants and open approval requests (native TTL).
+- **OpenBao** with an SSH CA engine — mints the throwaway SSH certificates the gateway uses to reach targets.
+- An Ed25519 **agent key** per agent (OpenSSH format, `ssh-keygen -t ed25519`), with its public key registered in the gateway config.
+- A target host running an SSH server, reachable by the gateway, whose host key you can pin.
+
+## Build
+
+```sh
+cargo build --release
+```
+
+Two binaries come out of it:
+
+- `target/release/agentgate` — gateway daemon (`serve`), agent client (`run`) and the operator's `approve` / `deny`.
+- `target/release/agentgate-signer` — the signing process, run under its own Unix user.
+
+## Configure the gateway
+
+Copy [`config/gateway.example.toml`](../../config/gateway.example.toml) and adjust the addresses. The five keys without defaults are mandatory: `listen`, `bao_addr`, `postgres_addr`, `redis_addr`, `signer_socket`. `tls_cert` and `tls_key` are mandatory at boot — the agent API serves TLS only, there is no plain-HTTP fallback.
+
+```toml
+listen = "127.0.0.1:8443"
+tls_cert = "/etc/agentgate/gateway.crt"
+tls_key  = "/etc/agentgate/gateway.key"
+bao_addr = "https://127.0.0.1:8200"
+postgres_addr = "127.0.0.1:5432"
+redis_addr = "127.0.0.1:6379"
+signer_socket = "/run/agentgate/signer.sock"
+
+[[agents]]
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY harnessA"
+allowed_hosts = ["machineA"]
+allowed_families = ["docker restart", "systemctl restart"]
+
+[[hosts]]
+host = "machineA"
+host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY machineA"
+```
+
+The full key reference is in [gateway configuration](../configuration/gateway.md).
+
+## Configure the signer
+
+Copy [`config/signer.example.toml`](../../config/signer.example.toml):
+
+```toml
+socket_path = "/run/agentgate/signer.sock"
+redis_addr  = "127.0.0.1:6379"
+key_path    = "/etc/agentgate/signer_ed25519"
+# socket_group = "agentgate"
+```
+
+Generate the approval key and lock it down — the signer refuses to boot if group or other can read it:
+
+```sh
+ssh-keygen -t ed25519 -f /etc/agentgate/signer_ed25519 -N ''
+chmod 0600 /etc/agentgate/signer_ed25519
+```
+
+The full key reference is in [signer configuration](../configuration/signer.md).
+
+## Boot
+
+Run the gateway and the signer as two separate processes, ideally under **two different Unix users** (the socket group is how they share the socket — see the signer config):
+
+```sh
+agentgate serve --config /etc/agentgate/gateway.toml
+agentgate-signer /etc/agentgate/signer.toml
+```
+
+`--config` may be omitted for `serve` if `$AGENTGATE_CONFIG` is set; otherwise it falls back to `/etc/agentgate/gateway.toml`. For `agentgate-signer`, the config path is the first argument, or `$AGENTGATE_CONFIG`.
+
+## Run a command from an agent
+
+An L1 read executes immediately:
+
+```sh
+agentgate run "df -h" machineA \
+  --gateway https://gateway.example:8443 \
+  --agent-key /home/harnessA/identity_ed25519 \
+  --gateway-ca /etc/agentgate/gateway-ca.pem
+```
+
+- `--gateway` may come from `$AGENTGATE_GATEWAY_URL`; `--agent-key` from `$AGENTGATE_AGENT_KEY`; `--gateway-ca` from `$AGENTGATE_GATEWAY_CA` (omit it to trust system roots).
+- `--user` selects the target Unix user (default `agent`).
+- The agent key must be owner-only (`chmod 600`) and Ed25519 — the client refuses anything else.
+
+## Approval flow
+
+An L2/L3 command without a valid grant returns `pending` and the client blocks:
+
+```text
+[waiting approval a7f2-9c3d]
+```
+
+The client polls `/status` until the operator resolves. From a terminal on the gateway machine:
+
+```sh
+agentgate approve a7f2-9c3d
+# or
+agentgate deny a7f2-9c3d --reason "not today"
+```
+
+Approval places a **grant** for (agent, family, host) with a 2-hour TTL and journals the decision under `$USER`; the waiting client then re-submits the command and it executes. Denial journals the refusal with your reason and the client exits 6. If nobody answers, the request expires after 5 minutes and the client exits 7 — resubmit to ask again.
+
+`approve` / `deny` also accept the explicit scope form: `agentgate approve <agent> <family> <host>`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | ok — command executed on the target (its own exit code is reported in `code_retour`) |
+| `2` | usage error — missing gateway URL, key path, operator identity (`$USER`), bad arguments |
+| `6` | refused — forbidden pattern, blacklisted family, or agent not authorized on (host, family); definitive, never approvable |
+| `7` | approval required — request created and pending; also returned when a pending request expires unresolved |
+| `9` | SSH / connection error — gateway backend unreachable or execution failed |
+
+## Build, test, lint
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+```

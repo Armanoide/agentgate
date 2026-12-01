@@ -1,15 +1,29 @@
 # AgentGate
 
-SSH gateway for AI agents with human approval. Every agent (harnessA, harnessB, …) runs commands on the homelab through one Rust binary on machineB: reads go straight through, writes wait for a human approval, and no agent ever holds a persistent secret.
+SSH gateway for AI agents with human approval. Agents connect only to the gateway; the gateway classifies every command and enforces what may run, where, and who said yes.
 
-- Agent identity = OpenBao mTLS client certificate (per agent)
-- SSH access = throwaway certs signed on demand (10 min TTL, user `agent` only)
-- Final arbiter = the deterministic jail on each target (unchanged, server-side)
-- The gateway holds no secrets: it pipes each agent's own certificate into the OpenBao login
-
-Project docs (vision, decisions, research) live in the Obsidian vault: `projects/AgentGate/`.
-This repo is code + tracker only.
+- **Reads go through.** Known consultation commands (`df -h`, `docker ps`, `git log`) are classified L1 and executed automatically.
+- **Writes need approval.** Anything sensitive (L2) or unknown/destructive (L3) creates a time-boxed approval request; the operator approves or denies it from the terminal.
+- **No agent holds persistent secrets.** Agents sign requests with their own Ed25519 key; SSH access on targets uses throwaway certificates (10-minute TTL) minted by OpenBao. The gateway itself holds no approval key — a separate signer process refuses to sign without a valid grant.
 
 ## Status
 
-Cadré — spec à venir (Matt Pocock flow: `mp-to-spec` → `mp-to-tickets` → `mp-implement`).
+**Alpha — not production-ready.** The gateway, signer, client and terminal approve/deny flow are implemented; the web console is planned, not implemented. Expect breaking changes.
+
+## Quick start
+
+```sh
+cargo build --release
+```
+
+This produces two binaries: `agentgate` (gateway daemon, agent client, approve/deny) and `agentgate-signer` (the signing process).
+
+Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/gateway.example.toml`](config/gateway.example.toml) and [`config/signer.example.toml`](config/signer.example.toml) for the two configuration files.
+
+## Documentation
+
+- [docs/README.md](docs/README.md) — documentation index: architecture, configuration, threat model, FAQ.
+
+## License
+
+Not yet defined.

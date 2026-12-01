@@ -1,0 +1,38 @@
+# AgentGate documentation
+
+AgentGate is an SSH gateway for AI agents with human approval. An agent submits a command to the gateway over TLS with an Ed25519 signature; the gateway classifies it (L1 / L2 / L3), evaluates policy, and either executes it through SSH with throwaway credentials or creates an approval request for the operator to resolve.
+
+## Status
+
+**Alpha — not production-ready.** Implemented: gateway, signer, client, terminal approve/deny, hash-chain audit. Planned, not implemented: web console, high availability.
+
+## Where to start
+
+- [Quickstart](guide/quickstart.md) — build, configure, boot, run your first command, approve it.
+
+## Reference
+
+- [Architecture overview](architecture/overview.md) — how the crates, ports & adapters, signer and audit chain fit together.
+- [Gateway configuration](configuration/gateway.md) — every `gateway.toml` key, with defaults and validation rules.
+- [Signer configuration](configuration/signer.md) — every `signer.toml` key.
+- [Threat model](security/threat-model.md) — what AgentGate guarantees, and what it does not.
+- [FAQ](faq.md) — common questions about grants, approvals and scope.
+
+## Feature map
+
+| Area | State | Where |
+|---|---|---|
+| Command classification (L1/L2/L3, fail-closed) | implemented | `crates/engine` |
+| Policy: forbidden patterns, blacklist, agent matrix | implemented | `crates/engine` |
+| HTTPS API (`POST /command`, `POST /status`) | implemented | `crates/gateway` |
+| Throwaway SSH certs via OpenBao (10 min) | implemented | `crates/gateway` |
+| SSH execution with pinned host keys | implemented | `crates/gateway` |
+| Grant + approval storage (Redis) | implemented | `crates/db` |
+| Hash-chained journal (Postgres 16) | implemented | `crates/db` |
+| Separate signer over Unix socket | implemented | `crates/signer` |
+| Agent client with approval wait | implemented | `crates/client` |
+| Terminal approve/deny | implemented | `crates/cli` |
+| Output redaction (keys, tokens, password pairs) | implemented | `crates/engine` |
+| ntfy alerts on audit tampering | implemented | `crates/gateway` |
+| Web console | planned, not implemented | — |
+| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `crates/engine` |
