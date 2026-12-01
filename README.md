@@ -18,12 +18,15 @@ cargo build --release
 
 This produces two binaries: `agentgate` (gateway daemon, agent client, approve/deny) and `agentgate-signer` (the signing process).
 
+Docker image: `armanoide/agentgate:latest` — both binaries, multi-arch (linux/amd64 + linux/arm64).
+
 Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/gateway.example.toml`](config/gateway.example.toml) and [`config/signer.example.toml`](config/signer.example.toml) for the two configuration files.
 
 ## Documentation
 
 - [docs/README.md](docs/README.md) — documentation index: architecture, configuration, threat model, FAQ.
+- [docs/commands.md](docs/commands.md) — terse examples for every command.
 
 ## License
 
-Not yet defined.
+[MIT](LICENSE) — see `LICENSE`.

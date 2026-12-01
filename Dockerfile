@@ -1,0 +1,28 @@
+# AgentGate public image — binaries only. Config, TLS material and keys are
+# never baked in: they arrive as read-only mounts at runtime (see README).
+# Multi-arch (linux/amd64 + linux/arm64) is produced by the CI release
+# workflow (.github/workflows/release.yml); a plain `docker build .` here
+# builds only the native architecture of the build host.
+
+FROM rust:1.89-bookworm AS builder
+WORKDIR /workspace
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release --locked --bin agentgate --bin agentgate-signer
+
+# ca-certificates only: the binaries use rustls + ring (statically linked —
+# Cargo.lock has no openssl-sys), so no OpenSSL runtime package is needed.
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /workspace/target/release/agentgate /usr/local/bin/agentgate
+COPY --from=builder /workspace/target/release/agentgate-signer /usr/local/bin/agentgate-signer
+
+# MIT — see LICENSE.
+LABEL org.opencontainers.image.source="https://github.com/Armanoide/agentgate" \
+      org.opencontainers.image.description="SSH gateway for AI agents with human approval: gateway daemon and separate signing process" \
+      org.opencontainers.image.licenses="MIT"
+
+EXPOSE 8443
+# No ENTRYPOINT/CMD — the deployment (docker-compose.yml) passes the command.

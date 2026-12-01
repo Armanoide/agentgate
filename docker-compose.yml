@@ -1,0 +1,59 @@
+# AgentGate reference deployment — runs the public image, no local build.
+#
+# External services, NOT in this file: OpenBao (SSH CA + throwaway cert
+# issuance) and the target SSH daemons the gateway connects to. Point the
+# gateway config at wherever those live.
+#
+# ./gateway/ is created by the operator and is gitignored (never commit it):
+# copy config/gateway.example.toml and config/signer.example.toml into it,
+# adjust addresses (postgres/redis resolve by service name on the `agentgate`
+# network), and place the TLS material they reference there.
+
+services:
+  gateway:
+    image: armanoide/agentgate:latest
+    command: ["agentgate", "serve", "--config", "/etc/agentgate/gateway.toml"]
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./gateway/:/etc/agentgate:ro
+      # signer socket shared with the signer service
+      - agentgate-socket:/run/agentgate
+    depends_on: [postgres, redis, signer]
+    networks: [agentgate]
+    restart: unless-stopped
+
+  signer:
+    image: armanoide/agentgate:latest
+    command: ["agentgate-signer", "/etc/agentgate/signer.toml"]
+    volumes:
+      - ./gateway/:/etc/agentgate:ro
+      - agentgate-socket:/run/agentgate
+    depends_on: [redis]
+    networks: [agentgate]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: agentgate
+      POSTGRES_DB: agentgate
+      # reference file — use real auth in production
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [agentgate]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    networks: [agentgate]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  agentgate-socket:
+
+networks:
+  agentgate:
+    driver: bridge

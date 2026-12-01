@@ -17,6 +17,9 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 - [Signer configuration](configuration/signer.md) — every `signer.toml` key.
 - [Threat model](security/threat-model.md) — what AgentGate guarantees, and what it does not.
 - [FAQ](faq.md) — common questions about grants, approvals and scope.
+- [Command reference (tldr)](commands.md) — terse examples for every command.
+- Docker image — `armanoide/agentgate:latest` (gateway + signer, multi-arch).
+- [License](../LICENSE) — MIT.
 
 ## Feature map
 
