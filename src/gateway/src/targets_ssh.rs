@@ -3,12 +3,12 @@
 //! (certificates from the server are refused too), authenticates with the
 //! throwaway creds and streams stdout/stderr back.
 
+use application::ports::TargetExecutor;
 use async_trait::async_trait;
 use db::hosts;
-use engine::config::{GatewayConfig, HostConfig};
-use engine::error::CoreError;
-use engine::model::{Command, ExecOutput, SshCreds};
-use engine::ports::TargetExecutor;
+use domain::config::{GatewayConfig, HostConfig};
+use domain::error::CoreError;
+use domain::model::{Command, ExecOutput, SshCreds};
 use russh::client::{self, Handle};
 use russh::keys::{
     Certificate, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,

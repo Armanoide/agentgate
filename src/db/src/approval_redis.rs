@@ -3,12 +3,12 @@
 //! (exact scope, native TTL) but it unlocks nothing and is never read by the
 //! execution path.
 
+use application::ports::ApprovalStore;
 use async_trait::async_trait;
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::model::ApprovalRequest;
-use engine::ports::ApprovalStore;
-use engine::request::{decode_request, encode_request, request_id_key, request_key};
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::model::ApprovalRequest;
+use domain::request::{decode_request, encode_request, request_id_key, request_key};
 use redis::AsyncConnectionConfig;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -179,7 +179,7 @@ pub fn build_approval_store(config: &GatewayConfig) -> Result<Box<dyn ApprovalSt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::model::Level;
+    use domain::model::Level;
 
     fn request() -> ApprovalRequest {
         ApprovalRequest {

@@ -1,3 +1,3 @@
-//! Shared core error type — re-exported so the socket and keys speak the same error.
+//! Shared domain error type — re-exported so the socket and keys speak the same error.
 
-pub use engine::error::CoreError;
+pub use domain::error::CoreError;

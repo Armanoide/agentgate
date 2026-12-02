@@ -8,10 +8,10 @@
 //! ntfy set is present. The job must never block the gateway: it reads with
 //! its own per-op connections and errors are logged, not propagated.
 
-use engine::config::GatewayConfig;
-use engine::hash_chain::{Chain, ChainEntry, ChainError};
-use engine::model::{CommandRecord, DecisionRecord};
-use engine::ports::LogStore;
+use application::ports::LogStore;
+use domain::config::GatewayConfig;
+use domain::hash_chain::{Chain, ChainEntry, ChainError};
+use domain::model::{CommandRecord, DecisionRecord};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -297,10 +297,10 @@ async fn alert_ntfy(config: &GatewayConfig, title: &str, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::error::CoreError;
-    use engine::hash_chain::{row_hash, Canonical};
-    use engine::model::{CommandStatus, DecisionOutcome, Level, LogFilter};
-    use fakes::FakeLogStore;
+    use domain::error::CoreError;
+    use domain::hash_chain::{row_hash, Canonical};
+    use domain::model::{CommandStatus, DecisionOutcome, Level, LogFilter};
+    use memory::MemoryLogStore;
     use std::time::SystemTime;
 
     /// LogStore whose commands read fails but whose decisions chain is
@@ -386,7 +386,7 @@ mod tests {
     /// writes them.
     fn valid_commands() -> Vec<ChainEntry<CommandRecord>> {
         let mut entries = Vec::new();
-        let mut prev = engine::hash_chain::GENESIS_HASH.to_string();
+        let mut prev = domain::hash_chain::GENESIS_HASH.to_string();
         for i in 0..2 {
             let record = command_record(i);
             let hash = row_hash(&prev, &record.canonical());
@@ -402,7 +402,7 @@ mod tests {
 
     fn valid_decisions() -> Vec<ChainEntry<DecisionRecord>> {
         let mut entries = Vec::new();
-        let mut prev = engine::hash_chain::GENESIS_HASH.to_string();
+        let mut prev = domain::hash_chain::GENESIS_HASH.to_string();
         for i in 0..2 {
             let record = decision_record(i);
             let hash = row_hash(&prev, &record.canonical());
@@ -563,7 +563,7 @@ mod tests {
 
     #[tokio::test]
     async fn verify_once_on_a_healthy_fake_does_nothing() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         store.append_command(&command_record(0)).await.unwrap();
         store.append_command(&command_record(1)).await.unwrap();
         let config = minimal_config();
@@ -574,7 +574,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_defaults_to_one_hour_when_interval_absent() {
         let config = minimal_config();
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         let handle = spawn(&config, store).expect("job must be enabled by default");
         handle.abort();
     }
@@ -583,7 +583,7 @@ mod tests {
     fn spawn_is_disabled_with_zero_interval() {
         let mut config = minimal_config();
         config.jobs_interval_secs = Some(0);
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         assert!(spawn(&config, store).is_none());
     }
 
@@ -591,7 +591,7 @@ mod tests {
     async fn spawn_returns_a_handle_with_a_real_interval() {
         let mut config = minimal_config();
         config.jobs_interval_secs = Some(3600);
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         let handle = spawn(&config, store).expect("handle");
         handle.abort();
     }
@@ -606,7 +606,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_writes_state_on_first_tick() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         for i in 0..3 {
             store.append_command(&command_record(i)).await.unwrap();
         }
@@ -627,7 +627,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_silent_when_head_unchanged() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         for i in 0..3 {
             store.append_command(&command_record(i)).await.unwrap();
         }
@@ -646,7 +646,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_alerts_when_tip_disappears() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         for i in 0..3 {
             store.append_command(&command_record(i)).await.unwrap();
         }
@@ -666,7 +666,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_append_is_silent_when_head_is_ancestor() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         for i in 0..3 {
             store.append_command(&command_record(i)).await.unwrap();
         }
@@ -736,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_alerts_when_chain_empty_and_stored_head() {
-        let store: Arc<dyn LogStore> = Arc::new(FakeLogStore::default());
+        let store: Arc<dyn LogStore> = Arc::new(MemoryLogStore::default());
         let path = anchor_path("chain-empty-stored-head");
         let _ = std::fs::remove_file(&path);
         std::fs::write(&path, format!("commands\t{}\n", "2".repeat(64))).unwrap();

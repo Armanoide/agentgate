@@ -4,11 +4,11 @@
 //! OpenBao SSH CA sign a short-lived client certificate. Zero keys at rest:
 //! the private key never touches disk, the cert dies with its TTL.
 
+use application::ports::CredsProvider;
 use async_trait::async_trait;
-use engine::config::{CredsProviderKind, GatewayConfig};
-use engine::error::CoreError;
-use engine::model::SshCreds;
-use engine::ports::CredsProvider;
+use domain::config::{CredsProviderKind, GatewayConfig};
+use domain::error::CoreError;
+use domain::model::SshCreds;
 use ssh_key::LineEnding;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};

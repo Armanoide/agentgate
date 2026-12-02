@@ -1,23 +1,23 @@
 //! Round-2 flow against the in-process router: `POST /api/decision` resolves the
-//! id gateway-side and runs the engine's approve/deny — clients never touch
+//! id gateway-side and runs the application's approve/deny — clients never touch
 //! the stores. Each test signs real requests with a real generated key under
 //! the DECISION_NAMESPACE.
 
+use application::ports::{ApprovalStore, GrantStore};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::grant::DEFAULT_GRANT_TTL;
-use engine::model::{ApprovalRequest, DecisionOutcome, Grant, Level};
-use engine::ports::{ApprovalStore, GrantStore};
-use fakes::{
-    FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
-    FakeSignerClient, FakeTargetExecutor,
-};
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::grant::DEFAULT_GRANT_TTL;
+use domain::model::{ApprovalRequest, DecisionOutcome, Grant, Level};
 use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
 use gateway::http_server::router;
+use memory::{
+    MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
+    MemorySignerClient, MemoryTargetExecutor,
+};
 use rand_core::OsRng;
 use serde_json::Value;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
@@ -65,25 +65,25 @@ allowed_families = ["docker restart"]
 
 struct Harness {
     state: AppState,
-    logs: Arc<FakeLogStore>,
+    logs: Arc<MemoryLogStore>,
     grants: Arc<dyn GrantStore>,
-    requests: Arc<FakeApprovalStore>,
+    requests: Arc<MemoryApprovalStore>,
 }
 
-fn harness_with_clock(config: GatewayConfig, clock: Arc<FakeClock>) -> Harness {
+fn harness_with_clock(config: GatewayConfig, clock: Arc<MemoryClock>) -> Harness {
     let keys = parse_registered_keys(&config).expect("keys must parse");
-    let logs = Arc::new(FakeLogStore::default());
-    let grants: Arc<dyn GrantStore> = Arc::new(FakeGrantStore::with_clock(clock.clone()));
-    let requests = Arc::new(FakeApprovalStore::with_clock(clock));
+    let logs = Arc::new(MemoryLogStore::default());
+    let grants: Arc<dyn GrantStore> = Arc::new(MemoryGrantStore::with_clock(clock.clone()));
+    let requests = Arc::new(MemoryApprovalStore::with_clock(clock));
     let state = AppState {
         config,
         keys,
-        creds: Arc::new(FakeCredsProvider),
-        targets: Arc::new(FakeTargetExecutor),
+        creds: Arc::new(MemoryCredsProvider),
+        targets: Arc::new(MemoryTargetExecutor),
         logs: logs.clone(),
         grants: grants.clone(),
         requests: requests.clone(),
-        signer: Arc::new(FakeSignerClient),
+        signer: Arc::new(MemorySignerClient),
     };
     Harness {
         state,
@@ -165,7 +165,7 @@ async fn unknown_id_resolves_to_nothing_and_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let body = decision_body("dead-beef", "approve", "operatorA", None);
     let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
@@ -184,7 +184,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -226,7 +226,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
 #[tokio::test]
 async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
     let pair = keypair();
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let harness = harness_with_clock(config_for("agent1", &pair.1, true), clock.clone());
     let id = open_request(&harness, &pair).await;
     clock.advance(Duration::from_secs(301));
@@ -263,7 +263,7 @@ async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
 #[tokio::test]
 async fn host_key_change_answers_expired_and_journals_invalidation() {
     let pair = keypair();
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let mut harness = harness_with_clock(config_for("agent1", &pair.1, true), clock);
     let id = open_request(&harness, &pair).await;
 
@@ -295,7 +295,7 @@ async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -327,7 +327,7 @@ async fn deny_without_reason_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -346,7 +346,7 @@ async fn approve_refused_when_the_open_request_is_already_gone() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
     // the request dies but the mapping lingers (store race) — refuse honestly
@@ -372,7 +372,7 @@ async fn unpinned_host_is_refused_before_any_grant() {
     // empty host_key, the decision must refuse at the pin check, fail-closed
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, false),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -395,7 +395,7 @@ async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -435,7 +435,7 @@ async fn malformed_body_with_valid_signature_is_refused_six() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let body = r#"{"id":"a7f2-9c3d"}"#; // missing decision/decided_by/ts
     let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
@@ -452,7 +452,7 @@ async fn unknown_decision_value_fails_closed() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -472,7 +472,7 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     harness
         .requests
@@ -535,7 +535,7 @@ async fn empty_decided_by_is_refused_and_touches_nothing() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -558,7 +558,7 @@ async fn deny_with_blank_reason_is_refused_like_no_reason() {
     let pair = keypair();
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
@@ -595,7 +595,7 @@ async fn store_failure_on_approve_is_refused_with_code_nine_and_places_nothing()
     let pair = keypair();
     let mut harness = harness_with_clock(
         config_for("agent1", &pair.1, true),
-        Arc::new(FakeClock::default()),
+        Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
     // swap in a grant store that cannot place — the decision must refuse, honestly

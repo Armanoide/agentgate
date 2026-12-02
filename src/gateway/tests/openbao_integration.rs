@@ -3,9 +3,9 @@
 //! Gated: runs only with AGENTGATE_BAO_INTEGRATION=1 so plain `cargo test`
 //! stays green on machines without docker access.
 
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::ports::CredsProvider;
+use application::ports::CredsProvider;
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
 use gateway::{build_creds_provider, creds_openbao::OpenBaoCredsProvider};
 use std::path::{Path, PathBuf};
 use std::process::Command;

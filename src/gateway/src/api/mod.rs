@@ -3,7 +3,6 @@
 pub(crate) mod command;
 pub(crate) mod decision;
 pub(crate) mod shared;
-pub(crate) mod ssh;
 pub(crate) mod status;
 
 pub use shared::AppState;

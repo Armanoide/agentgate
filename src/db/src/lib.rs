@@ -1,5 +1,5 @@
 //! Postgres and Redis adapters for the gateway's stores. DDL and key
-//! formats follow the contracts pinned by the core crate — this crate only
+//! formats follow the contracts pinned by the domain crate — this crate only
 //! serializes I/O.
 
 pub mod approval_redis;

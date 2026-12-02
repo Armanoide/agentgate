@@ -5,10 +5,10 @@
 
 use chrono::{DateTime, Utc};
 use db::build_log_store;
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::hash_chain::{Chain, ChainEntry, ChainError, GENESIS_HASH};
-use engine::model::{
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::hash_chain::{Chain, ChainEntry, ChainError, GENESIS_HASH};
+use domain::model::{
     CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Level, LogFilter,
 };
 use std::collections::{HashMap, HashSet};
@@ -476,7 +476,7 @@ async fn concurrent_appends_keep_a_single_valid_chain() {
     };
     let addr = format!("dind:{port}");
     // Shared across the spawned writers — the lock serializes them.
-    let store: std::sync::Arc<dyn engine::ports::LogStore> =
+    let store: std::sync::Arc<dyn application::ports::LogStore> =
         std::sync::Arc::from(build_log_store(&config(&addr)).expect("postgres log store"));
 
     // Scrambled timestamps: insertion order must not be inferred from ts —

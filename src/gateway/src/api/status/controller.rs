@@ -7,7 +7,7 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Json, Response},
 };
-use engine::classification::classify;
+use domain::classification::classify;
 use serde::Serialize;
 
 /// The `/api/status` envelope — the polling client only needs the statut.

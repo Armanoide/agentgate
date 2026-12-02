@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-engine = { workspace = true }
+domain = { workspace = true }
+application = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 redis = { workspace = true }

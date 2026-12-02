@@ -1,16 +1,13 @@
-//! Submission flow: auth → grant check → policy eval → dispatch. The
-//! ApprovalRequired branch lives in `pending`.
+//! Transport for `POST /api/command`: authenticate, call the application
+//! service, map its outcome to the HTTP envelope. No flow logic here.
 
-use super::pending;
 use crate::api::shared::{
-    append_record, auth::authenticate_request, execution_error, json_response, AppState,
+    auth::authenticate_request, execution_error, json_response, pending_response, AppState,
 };
-use crate::api::ssh::{execute_and_journal, execute_granted};
 use crate::auth::AUTH_NAMESPACE;
+use application::command::{self, CommandDeps, CommandOutcome, SubmitRequest};
 use axum::{body::Bytes, extract::State, http::HeaderMap, response::Response};
-use engine::classification::classify;
-use engine::model::{CommandStatus, Level};
-use engine::policy::{Decision, PolicyCheck, Refusal};
+use domain::model::ExitCode;
 
 pub(crate) async fn submit_command(
     State(state): State<AppState>,
@@ -22,89 +19,35 @@ pub(crate) async fn submit_command(
         Err(response) => return response,
     };
 
-    let classification = classify(&req.command);
-    // L1 never needs a grant. L2/L3 read the store: a Redis failure is
-    // fail-closed — the command must not degrade to "no grant" silently.
-    let grant_ttl = if classification.level == Level::L1 {
-        None
-    } else {
-        match state
-            .grants
-            .check(&agent, &classification.family, &req.host)
-            .await
-        {
-            Ok(Some(ttl)) => Some(ttl),
-            Ok(None) => None,
-            Err(e) => {
-                if let Err(journal_err) = append_record(
-                    &state,
-                    &agent,
-                    &req,
-                    &classification,
-                    CommandStatus::Denied,
-                    None,
-                )
-                .await
-                {
-                    tracing::warn!(stage = "journal", error = %journal_err, "audit row for grant-check failure failed");
-                }
-                return execution_error("grant check", e);
-            }
-        }
+    let deps = CommandDeps {
+        creds: &*state.creds,
+        targets: &*state.targets,
+        logs: &*state.logs,
+        grants: &*state.grants,
+        requests: &*state.requests,
+        signer: &*state.signer,
+        config: &state.config,
     };
-    let has_grant = grant_ttl.is_some();
-    let decision = state.config.evaluate(&PolicyCheck {
+    let submit = SubmitRequest {
         agent: &agent,
-        target_host: &req.host,
-        family: &classification.family,
         command: &req.command,
-        level: classification.level,
-        has_grant,
-        // the auth signature proves identity, not approval — no signer signature yet
-        has_signature: false,
-    });
-
-    match &decision {
-        Decision::Execute => {
-            if classification.level == Level::L1 {
-                execute_and_journal(&state, &agent, &req, &classification, None).await
-            } else {
-                execute_granted(&state, &agent, &req, &classification, grant_ttl).await
-            }
+        host: &req.host,
+        user: &req.user,
+    };
+    match command::execute(&deps, submit).await {
+        CommandOutcome::Executed { sortie, exit_code } => {
+            json_response("executed", Some(sortie), None, exit_code)
         }
-        Decision::ApprovalRequired => {
-            pending::open(
-                &state,
-                &agent,
-                &req,
-                &classification,
-                decision.exit_code().code(),
-            )
-            .await
+        CommandOutcome::Refused { raison, exit_code } => {
+            json_response("refused", None, Some(raison.to_string()), exit_code)
         }
-        Decision::Refused(reason) => {
-            let raison = match reason {
-                Refusal::NotAuthorized => "agent not authorized on (host, family)",
-                Refusal::Forbidden => "forbidden pattern or blacklisted family",
-            };
-            match append_record(
-                &state,
-                &agent,
-                &req,
-                &classification,
-                CommandStatus::Denied,
-                None,
-            )
-            .await
-            {
-                Ok(()) => json_response(
-                    "refused",
-                    None,
-                    Some(raison.to_string()),
-                    decision.exit_code().code(),
-                ),
-                Err(e) => execution_error("journal", e),
-            }
-        }
+        CommandOutcome::ApprovalRequired { id, exit_code } => pending_response(id, exit_code),
+        CommandOutcome::StaleCloseFailed => json_response(
+            "error",
+            None,
+            Some("approval request failed to close stale request".to_string()),
+            ExitCode::SshError.code(),
+        ),
+        CommandOutcome::ExecutionFailed { stage, error } => execution_error(stage, error),
     }
 }

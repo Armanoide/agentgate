@@ -2,10 +2,10 @@
 //! sandbox — the CLI approve path end to end: real stores, real Redis TTL,
 //! real Postgres decision row. Gated: runs only with AGENTGATE_CLI_INTEGRATION=1.
 
+use application::decisions::{run_approve, run_deny, ApproveArgs, DenyArgs};
 use db::{build_approval_store, build_grant_store, build_log_store};
-use engine::config::GatewayConfig;
-use engine::decisions::{run_approve, run_deny, ApproveArgs, DenyArgs};
-use engine::model::{ApprovalRequest, Level};
+use domain::config::GatewayConfig;
+use domain::model::{ApprovalRequest, Level};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -1,15 +1,15 @@
-//! Redis adapter for the `GrantStore` port. Keys and values follow core's
+//! Redis adapter for the `GrantStore` port. Keys and values follow domain's
 //! storage contract (`grant_key` / `encode_grant`) — the signer will read
-//! the same keys from the same Redis; the format is pinned by core and
+//! the same keys from the same Redis; the format is pinned by domain and
 //! proven here. Expiry is Redis-native (`EX` on SET), so a grant that
 //! survives is provably unexpired at check time.
 
+use application::ports::GrantStore;
 use async_trait::async_trait;
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::grant::{encode_grant, grant_key};
-use engine::model::Grant;
-use engine::ports::GrantStore;
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::grant::{encode_grant, grant_key};
+use domain::model::Grant;
 use redis::AsyncConnectionConfig;
 use std::time::Duration;
 

@@ -1,31 +1,32 @@
-//! Build the `AppState` — every port wired from config; fakes only when the
-//! `fake-backend` feature is explicitly built in.
+//! Build the `AppState` — every port wired from config; in-memory adapters
+//! only when the `fake-backend` feature is explicitly built in.
 
 use crate::api::AppState;
 use crate::auth::RegisteredKey;
 #[cfg(not(feature = "fake-backend"))]
 use anyhow::Context;
-use engine::config::GatewayConfig;
+use domain::config::GatewayConfig;
 #[cfg(feature = "fake-backend")]
-use fakes::{
-    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
-    FakeTargetExecutor,
+use memory::{
+    MemoryApprovalStore, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore, MemorySignerClient,
+    MemoryTargetExecutor,
 };
 #[cfg(feature = "fake-backend")]
 use std::sync::Arc;
 
-/// Ports behind the `fake-backend` feature: fakes only when explicitly built in.
+/// Ports behind the `fake-backend` feature: in-memory adapters only when
+/// explicitly built in.
 #[cfg(feature = "fake-backend")]
 pub(crate) fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
     Ok(AppState {
         config: config.clone(),
         keys,
-        creds: Arc::new(FakeCredsProvider),
-        targets: Arc::new(FakeTargetExecutor),
-        logs: Arc::new(FakeLogStore::default()),
-        grants: Arc::new(FakeGrantStore::default()),
-        requests: Arc::new(FakeApprovalStore::default()),
-        signer: Arc::new(FakeSignerClient),
+        creds: Arc::new(MemoryCredsProvider),
+        targets: Arc::new(MemoryTargetExecutor),
+        logs: Arc::new(MemoryLogStore::default()),
+        grants: Arc::new(MemoryGrantStore::default()),
+        requests: Arc::new(MemoryApprovalStore::default()),
+        signer: Arc::new(MemorySignerClient),
     })
 }
 

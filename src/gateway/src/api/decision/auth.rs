@@ -7,13 +7,8 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Json, Response},
 };
-use engine::model::ExitCode;
-use engine::wire::{DecisionRequest, DecisionResponse};
-
-/// Wire code for a backend store failure on `/api/decision` — the front exits 9 and
-/// warns that nothing was reliably placed (a grant may be live); distinct from a
-/// policy refusal (6).
-pub(crate) const STORE_FAILURE_CODE: i32 = 9;
+use domain::model::ExitCode;
+use domain::wire::{DecisionRequest, DecisionResponse};
 
 /// The `/api/decision` gate: signature under DECISION_NAMESPACE (a `/api/command`
 /// capture must not replay here) + body + the same freshness window.

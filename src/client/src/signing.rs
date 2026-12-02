@@ -25,7 +25,7 @@ pub(crate) fn signature_header(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::wire::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
+    use domain::wire::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
     use rand_core::OsRng;
     use ssh_key::Algorithm;
 

@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ssh_key::PrivateKey;
 
-use engine::classification::classify;
-use engine::model::Level;
+use domain::classification::classify;
+use domain::model::Level;
 
 mod error;
 

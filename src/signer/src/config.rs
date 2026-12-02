@@ -1,6 +1,6 @@
 //! Signer configuration — the minimal surface: socket, Redis, key.
 
-use engine::error::CoreError;
+use domain::error::CoreError;
 use serde::Deserialize;
 use std::path::PathBuf;
 

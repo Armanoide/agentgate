@@ -5,9 +5,9 @@
 //! `cargo test` stays green without docker access.
 
 use db::build_grant_store;
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::model::{Grant, SignatureRequest};
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::model::{Grant, SignatureRequest};
 use gateway::signer_client::build_signer_client;
 use rand_core::OsRng;
 use signature::Verifier;
@@ -83,7 +83,7 @@ fn sandbox_up(dir: &Path) -> (String, u16) {
 }
 
 struct ServerGuard {
-    server: tokio::task::JoinHandle<Result<(), engine::error::CoreError>>,
+    server: tokio::task::JoinHandle<Result<(), domain::error::CoreError>>,
     socket: PathBuf,
 }
 

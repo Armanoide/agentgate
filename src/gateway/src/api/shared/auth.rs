@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json, Response},
 };
-use engine::model::ExitCode;
+use domain::model::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Acceptable clock skew / replay window for the signed `ts`.

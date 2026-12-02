@@ -1,14 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "src/engine",
-    "src/gateway",
+    "src/domain",
+    "src/application",
+    "src/memory",
+    "src/fixtures",
     "src/db",
-    "src/signer",
+    "src/gateway",
     "src/cli",
-    "src/fakes",
     "src/client",
     "src/mcp",
+    "src/signer",
 ]
 
 [workspace.package]
@@ -17,8 +19,10 @@ edition = "2021"
 rust-version = "1.89"
 
 [workspace.dependencies]
-engine = { path = "src/engine" }
-fakes = { path = "src/fakes" }
+domain = { path = "src/domain" }
+application = { path = "src/application" }
+memory = { path = "src/memory" }
+fixtures = { path = "src/fixtures" }
 client = { path = "src/client" }
 anyhow = "1"
 async-trait = "0.1"

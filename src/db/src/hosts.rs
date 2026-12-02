@@ -1,8 +1,8 @@
 //! Host-key pins: seed the `hosts` table and read pinned keys back. Seeding
 //! is once-per-instance (the adapter guards it); the read is per command.
 
-use engine::config::HostConfig;
-use engine::error::CoreError;
+use domain::config::HostConfig;
+use domain::error::CoreError;
 use std::time::Duration;
 
 const DDL: &str = r#"

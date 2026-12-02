@@ -1,47 +1,29 @@
-//! Full L1 flow against in-process router + fakes behind every port — no
-//! real services. Each test signs real requests with a real generated key.
+//! Full L1 flow against in-process router + in-memory adapters behind every
+//! port — no real services. Each test signs real requests with a real generated key.
 
+use application::ports::{
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::model::{
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::model::{
     Command, CommandStatus, DecisionOutcome, ExecOutput, Grant, SignatureRequest, SshCreds,
 };
-use engine::ports::{
-    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
-};
-use fakes::{
-    Clock, FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
-    FakeSignerClient, FakeTargetExecutor, SystemClock,
-};
+use fixtures::{keypair, sign};
 use gateway::api::AppState;
-use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, STATUS_NAMESPACE};
+use gateway::auth::{parse_registered_keys, STATUS_NAMESPACE};
 use gateway::http_server::router;
-use rand_core::OsRng;
-use ssh_key::{Algorithm, HashAlg, PrivateKey};
+use memory::{
+    Clock, MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
+    MemorySignerClient, MemoryTargetExecutor, SystemClock,
+};
+use ssh_key::{HashAlg, PrivateKey};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
-
-struct KeyPair {
-    key: PrivateKey,
-    public: String,
-}
-
-fn keypair() -> KeyPair {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("keygen");
-    let public = key.public_key().to_openssh().expect("openssh");
-    KeyPair { key, public }
-}
-
-fn sign(key: &PrivateKey, body: &[u8]) -> String {
-    let sig = key
-        .sign(AUTH_NAMESPACE, HashAlg::Sha256, body)
-        .expect("sign");
-    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
-}
 
 /// `/api/status` carries its own namespace — a `/api/command` capture must not replay.
 fn sign_status(key: &PrivateKey, body: &[u8]) -> String {
@@ -84,7 +66,7 @@ allowed_families = [{families}]
 /// Config like `config_for`, with the pinned host key for `host1`.
 fn config_for_pinned(name: &str, public: &str, hosts: &[&str], families: &[&str]) -> GatewayConfig {
     let mut config = config_for(name, public, hosts, families);
-    config.hosts.push(engine::config::HostConfig {
+    config.hosts.push(domain::config::HostConfig {
         host: "host1".into(),
         host_key: "ssh-ed25519 AAAA_PINNED host1".into(),
     });
@@ -117,9 +99,9 @@ allowed_families = ["df"]
 
 struct Harness {
     state: AppState,
-    logs: Arc<FakeLogStore>,
+    logs: Arc<MemoryLogStore>,
     grants: Arc<dyn GrantStore>,
-    requests: Arc<FakeApprovalStore>,
+    requests: Arc<MemoryApprovalStore>,
 }
 
 fn harness(config: GatewayConfig) -> Harness {
@@ -131,33 +113,33 @@ fn harness(config: GatewayConfig) -> Harness {
 fn harness_with_clock(config: GatewayConfig, clock: Arc<dyn Clock>) -> Harness {
     harness_with_stores(
         config,
-        Arc::new(FakeGrantStore::with_clock(clock.clone())),
-        Arc::new(FakeApprovalStore::with_clock(clock)),
+        Arc::new(MemoryGrantStore::with_clock(clock.clone())),
+        Arc::new(MemoryApprovalStore::with_clock(clock)),
     )
 }
 
 fn harness_with_grants(config: GatewayConfig, grants: Arc<dyn GrantStore>) -> Harness {
-    harness_with_stores(config, grants, Arc::new(FakeApprovalStore::default()))
+    harness_with_stores(config, grants, Arc::new(MemoryApprovalStore::default()))
 }
 
 fn harness_with_stores(
     config: GatewayConfig,
     grants: Arc<dyn GrantStore>,
-    requests: Arc<FakeApprovalStore>,
+    requests: Arc<MemoryApprovalStore>,
 ) -> Harness {
     let keys = parse_registered_keys(&config).expect("keys must parse");
-    let logs = Arc::new(FakeLogStore::default());
+    let logs = Arc::new(MemoryLogStore::default());
     let grants_handle = grants.clone();
     let requests_handle = requests.clone();
     let state = AppState {
         config,
         keys,
-        creds: Arc::new(FakeCredsProvider),
-        targets: Arc::new(FakeTargetExecutor),
+        creds: Arc::new(MemoryCredsProvider),
+        targets: Arc::new(MemoryTargetExecutor),
         logs: logs.clone(),
         grants,
         requests: requests_handle.clone(),
-        signer: Arc::new(FakeSignerClient),
+        signer: Arc::new(MemorySignerClient),
     };
     Harness {
         state,
@@ -252,7 +234,7 @@ async fn l1_success_returns_redacted_sortie_and_journals() {
     let row = &rows[0];
     assert_eq!(row.agent, "agent1");
     assert_eq!(row.target_host, "host1");
-    assert_eq!(row.level, engine::model::Level::L1);
+    assert_eq!(row.level, domain::model::Level::L1);
     assert_eq!(row.family, "df");
     assert_eq!(row.command_raw, "df -h");
     assert_eq!(row.status, CommandStatus::Executed);
@@ -387,7 +369,7 @@ async fn l2_requires_approval_and_journals_pending() {
 
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].level, engine::model::Level::L2);
+    assert_eq!(rows[0].level, domain::model::Level::L2);
     assert_eq!(rows[0].family, "cat");
     assert_eq!(rows[0].status, CommandStatus::Pending);
     assert_eq!(rows[0].exit_code, None);
@@ -398,7 +380,7 @@ async fn l2_requires_approval_and_journals_pending() {
     assert_eq!(requests[0].agent, "agent1");
     assert_eq!(requests[0].target_host, "host1");
     assert_eq!(requests[0].family, "cat");
-    assert_eq!(requests[0].level, engine::model::Level::L2);
+    assert_eq!(requests[0].level, domain::model::Level::L2);
     assert_eq!(requests[0].command_raw, "cat /etc/passwd");
 }
 
@@ -624,31 +606,31 @@ async fn granted_l3_decision_journal_failure_reports_error() {
     impl LogStore for DecisionFailingLogs {
         async fn append_command(
             &self,
-            _record: &engine::model::CommandRecord,
+            _record: &domain::model::CommandRecord,
         ) -> Result<(), CoreError> {
             Ok(())
         }
         async fn append_decision(
             &self,
-            _record: &engine::model::DecisionRecord,
+            _record: &domain::model::DecisionRecord,
         ) -> Result<(), CoreError> {
             Err(CoreError::LogStore("postgres down".into()))
         }
         async fn search(
             &self,
-            _filter: &engine::model::LogFilter,
-        ) -> Result<Vec<engine::model::CommandRecord>, CoreError> {
+            _filter: &domain::model::LogFilter,
+        ) -> Result<Vec<domain::model::CommandRecord>, CoreError> {
             Ok(vec![])
         }
         async fn chain_commands(
             &self,
-        ) -> Result<Vec<engine::hash_chain::ChainEntry<engine::model::CommandRecord>>, CoreError>
+        ) -> Result<Vec<domain::hash_chain::ChainEntry<domain::model::CommandRecord>>, CoreError>
         {
             Ok(vec![])
         }
         async fn chain_decisions(
             &self,
-        ) -> Result<Vec<engine::hash_chain::ChainEntry<engine::model::DecisionRecord>>, CoreError>
+        ) -> Result<Vec<domain::hash_chain::ChainEntry<domain::model::DecisionRecord>>, CoreError>
         {
             Ok(vec![])
         }
@@ -812,7 +794,7 @@ async fn forbidden_pattern_is_refused_before_approval_and_journaled_denied() {
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, CommandStatus::Denied);
-    assert_eq!(rows[0].level, engine::model::Level::L3);
+    assert_eq!(rows[0].level, domain::model::Level::L3);
     assert!(harness.logs.decisions().is_empty());
 }
 
@@ -1038,7 +1020,7 @@ async fn host_pin_matches_full_strings_only() {
     // allowed on host1:2222, pinned only on "host1" — a partial match must not
     // bind the signer to host1's key for a different target string
     let mut config = config_for("agent1", &pair.public, &["host1:2222"], &["docker restart"]);
-    config.hosts.push(engine::config::HostConfig {
+    config.hosts.push(domain::config::HostConfig {
         host: "host1".into(),
         host_key: "ssh-ed25519 AAAA_PINNED host1".into(),
     });
@@ -1075,7 +1057,7 @@ async fn host_pin_matches_full_strings_only() {
 async fn stale_request_journals_expired_and_repends_fresh() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["cat"]);
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let harness = harness_with_clock(config, clock.clone());
     let body = request_body("cat /etc/passwd", "host1", "agent");
     let sig = sign(&pair.key, body.as_bytes());
@@ -1102,7 +1084,7 @@ async fn stale_request_journals_expired_and_repends_fresh() {
     assert_eq!(decisions[0].agent, "agent1");
     assert_eq!(decisions[0].family, "cat");
     assert_eq!(decisions[0].target_host, "host1");
-    assert_eq!(decisions[0].level, engine::model::Level::L2);
+    assert_eq!(decisions[0].level, domain::model::Level::L2);
     // both submissions are journaled as pending
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 2);
@@ -1112,14 +1094,14 @@ async fn stale_request_journals_expired_and_repends_fresh() {
 /// Store whose request delete always fails — the stale resubmit must not
 /// silently kill the mapping of a request that is still open.
 struct FailingDeleteApproval {
-    inner: Arc<FakeApprovalStore>,
+    inner: Arc<MemoryApprovalStore>,
 }
 
 #[async_trait::async_trait]
 impl ApprovalStore for FailingDeleteApproval {
     async fn create(
         &self,
-        request: &engine::model::ApprovalRequest,
+        request: &domain::model::ApprovalRequest,
         ttl: Duration,
     ) -> Result<bool, CoreError> {
         self.inner.create(request, ttl).await
@@ -1129,7 +1111,7 @@ impl ApprovalStore for FailingDeleteApproval {
         agent: &str,
         family: &str,
         target_host: &str,
-    ) -> Result<Option<(engine::model::ApprovalRequest, bool)>, CoreError> {
+    ) -> Result<Option<(domain::model::ApprovalRequest, bool)>, CoreError> {
         self.inner.get(agent, family, target_host).await
     }
     async fn delete(
@@ -1163,7 +1145,7 @@ impl ApprovalStore for FailingDeleteApproval {
 async fn stale_resubmit_with_failing_delete_keeps_the_mapping() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["cat"]);
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let mut harness = harness_with_clock(config, clock.clone());
     let body = request_body("cat /etc/passwd", "host1", "agent");
     let sig = sign(&pair.key, body.as_bytes());
@@ -1256,7 +1238,7 @@ async fn host_key_change_journals_invalidation_and_repends_fresh() {
 async fn grant_expired_at_submit_pends_approval_without_executing() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["docker restart"]);
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let harness = harness_with_clock(config, clock.clone());
     harness
         .grants
@@ -1393,7 +1375,7 @@ async fn status_pending_when_request_open() {
 async fn status_expired_when_request_window_lapsed() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["cat"]);
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let harness = harness_with_clock(config, clock.clone());
     let body = request_body("cat /etc/passwd", "host1", "agent");
     let sig = sign(&pair.key, body.as_bytes());
@@ -1425,7 +1407,7 @@ async fn status_declined_when_nothing_open() {
 async fn status_declined_after_resolution_not_double_resolvable() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["cat"]);
-    let clock = Arc::new(FakeClock::default());
+    let clock = Arc::new(MemoryClock::default());
     let harness = harness_with_clock(config, clock.clone());
     let body = request_body("cat /etc/passwd", "host1", "agent");
     let sig = sign(&pair.key, body.as_bytes());

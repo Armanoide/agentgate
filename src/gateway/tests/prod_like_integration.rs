@@ -26,40 +26,22 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use db::{build_approval_store, build_grant_store, build_log_store};
-use engine::config::GatewayConfig;
-use engine::hash_chain::GENESIS_HASH;
-use engine::model::{Grant, Level};
+use domain::config::GatewayConfig;
+use domain::hash_chain::GENESIS_HASH;
+use domain::model::{Grant, Level};
+use fixtures::{keypair, sign};
 use gateway::api::AppState;
-use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
+use gateway::auth::parse_registered_keys;
 use gateway::http_server::router;
 use rand_core::OsRng;
-use ssh_key::{Algorithm, HashAlg, PrivateKey};
+use ssh_key::{Algorithm, PrivateKey};
 use std::path::{Path, PathBuf};
 use std::process::Command as Shell;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_postgres::NoTls;
 use tower::ServiceExt;
-
-struct KeyPair {
-    key: PrivateKey,
-    public: String,
-}
-
-fn keypair() -> KeyPair {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("keygen");
-    let public = key.public_key().to_openssh().expect("openssh");
-    KeyPair { key, public }
-}
-
-fn sign(key: &PrivateKey, body: &[u8]) -> String {
-    let sig = key
-        .sign(AUTH_NAMESPACE, HashAlg::Sha256, body)
-        .expect("sign");
-    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
-}
 
 fn request_body(command: &str, host: &str, ts: u64) -> String {
     format!("{{\"command\":\"{command}\",\"host\":\"{host}\",\"user\":\"agent\",\"ts\":{ts}}}")
@@ -397,7 +379,7 @@ async fn raw_query(pg_addr: &str, sql: &str) -> Vec<tokio_postgres::Row> {
 }
 
 struct SignerGuard {
-    server: tokio::task::JoinHandle<Result<(), engine::error::CoreError>>,
+    server: tokio::task::JoinHandle<Result<(), domain::error::CoreError>>,
     socket: PathBuf,
 }
 

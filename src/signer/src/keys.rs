@@ -1,6 +1,6 @@
 //! Signing-key loading — fail-closed on permissions or key shape.
 
-use engine::error::CoreError;
+use domain::error::CoreError;
 use std::path::Path;
 
 /// Load the signing key, fail-closed: unreadable file, any group/other

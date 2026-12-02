@@ -1,0 +1,9 @@
+[package]
+name = "memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { workspace = true }
+application = { workspace = true }
+async-trait = { workspace = true }

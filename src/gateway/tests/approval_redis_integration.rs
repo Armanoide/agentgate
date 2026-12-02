@@ -4,9 +4,9 @@
 //! machines without docker access.
 
 use db::build_approval_store;
-use engine::config::GatewayConfig;
-use engine::model::{ApprovalRequest, Level};
-use engine::request::request_key;
+use domain::config::GatewayConfig;
+use domain::model::{ApprovalRequest, Level};
+use domain::request::request_key;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};

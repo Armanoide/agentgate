@@ -1,9 +1,9 @@
 //! The signing socket — one request per connection, fail-closed.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use engine::error::CoreError;
-use engine::grant::grant_key;
-use engine::model::SignatureRequest;
+use domain::error::CoreError;
+use domain::grant::grant_key;
+use domain::model::SignatureRequest;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use crate::sign::{decide_grant, sign_with_key, validate_request};
 /// Oversized request is a refusal, never a hang.
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
-/// Wire shape of a signature request — field names mirror core's
+/// Wire shape of a signature request — field names mirror domain's
 /// `SignatureRequest`; unknown fields are ignored, missing ones refused.
 #[derive(Deserialize)]
 struct WireRequest {

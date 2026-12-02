@@ -14,4 +14,4 @@ pub use run::{
 };
 
 // Re-exported so front-ends (mcp, cli) parse gateway answers without naming engine.
-pub use engine::wire::{CommandResponse, DecisionKind, DecisionRequest, DecisionResponse};
+pub use domain::wire::{CommandResponse, DecisionKind, DecisionRequest, DecisionResponse};

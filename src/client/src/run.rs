@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::ClientError;
 use crate::signing::signature_header;
-use engine::model::ExitCode;
-use engine::wire::{
+use domain::model::ExitCode;
+use domain::wire::{
     CommandResponse, DecisionRequest, DecisionResponse, SignedBody, AUTH_NAMESPACE,
     DECISION_NAMESPACE, STATUS_NAMESPACE,
 };
@@ -305,7 +305,7 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::wire::DecisionKind;
+    use domain::wire::DecisionKind;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, Mutex};
 

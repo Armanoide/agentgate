@@ -16,8 +16,9 @@ ssh-key = { workspace = true }
 rand_core = { workspace = true }
 
 [dev-dependencies]
-engine = { workspace = true }
+domain = { workspace = true }
+application = { workspace = true }
 db = { path = "../db" }
-fakes = { workspace = true }
+memory = { workspace = true }
 async-trait = { workspace = true }
 tokio-postgres = { workspace = true }

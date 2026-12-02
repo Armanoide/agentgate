@@ -4,8 +4,8 @@
 //! with AGENTGATE_SSH_INTEGRATION=1 so plain `cargo test` stays green on
 //! machines without docker access.
 
-use engine::config::GatewayConfig;
-use engine::model::{Command, SshCreds};
+use domain::config::GatewayConfig;
+use domain::model::{Command, SshCreds};
 use gateway::build_target_executor;
 use std::path::{Path, PathBuf};
 use std::process::Command as Shell;
@@ -230,7 +230,7 @@ async fn ssh_target_executor_against_sandbox() {
         .execute(&command(&target, "echo hello"), &creds)
         .await
         .expect_err("a mismatched host key must refuse the connection");
-    assert!(matches!(err, engine::error::CoreError::Ssh(_)), "{err}");
+    assert!(matches!(err, domain::error::CoreError::Ssh(_)), "{err}");
 
     // 5. fail closed: a target that was never pinned is refused before connect
     let err = executor
@@ -246,7 +246,7 @@ async fn ssh_target_executor_against_sandbox() {
         .await
         .expect_err("nothing listens on 19999");
     let elapsed = start.elapsed();
-    assert!(matches!(err, engine::error::CoreError::Ssh(_)), "{err}");
+    assert!(matches!(err, domain::error::CoreError::Ssh(_)), "{err}");
     assert!(
         elapsed < std::time::Duration::from_secs(5),
         "unbounded wait: {elapsed:?}"

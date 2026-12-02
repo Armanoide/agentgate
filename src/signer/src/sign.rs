@@ -1,8 +1,8 @@
 //! Pure signing core — payload, validation, grant decision, signature.
 
-use engine::error::CoreError;
-use engine::grant::{decode_grant, matches};
-use engine::model::SignatureRequest;
+use domain::error::CoreError;
+use domain::grant::{decode_grant, matches};
+use domain::model::SignatureRequest;
 use signature::Signer;
 
 /// Fields that would break the line-delimited wire contract are refused
@@ -79,8 +79,8 @@ pub fn sign_with_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::grant::encode_grant;
-    use engine::model::Grant;
+    use domain::grant::encode_grant;
+    use domain::model::Grant;
     use signature::Verifier;
     use ssh_key::Algorithm;
 

@@ -8,7 +8,7 @@ name = "agentgate-mcp"
 path = "src/main.rs"
 
 [dependencies]
-engine = { workspace = true }
+domain = { workspace = true }
 client = { workspace = true }
 rmcp = { workspace = true }
 serde = { workspace = true }

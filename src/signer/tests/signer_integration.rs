@@ -5,8 +5,8 @@
 //! machines without docker access.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use engine::grant::{encode_grant, grant_key};
-use engine::model::{Grant, SignatureRequest};
+use domain::grant::{encode_grant, grant_key};
+use domain::model::{Grant, SignatureRequest};
 use rand_core::OsRng;
 use signature::Verifier;
 use signer::{load_signing_key, payload, run, SignerConfig};
@@ -82,7 +82,7 @@ fn sandbox_up(dir: &Path) -> (String, u16) {
 }
 
 struct ServerGuard {
-    server: tokio::task::JoinHandle<Result<(), engine::error::CoreError>>,
+    server: tokio::task::JoinHandle<Result<(), domain::error::CoreError>>,
     socket: PathBuf,
 }
 
@@ -296,7 +296,7 @@ fn world_readable_key_refuses_the_boot() {
         let err = load_signing_key(&path)
             .err()
             .unwrap_or_else(|| panic!("mode {mode:o} must be refused"));
-        assert!(matches!(err, engine::error::CoreError::Config(_)), "{err}");
+        assert!(matches!(err, domain::error::CoreError::Config(_)), "{err}");
     }
     std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).expect("chmod");
     assert!(load_signing_key(&path).is_ok(), "0600 must load");
@@ -308,6 +308,6 @@ fn world_readable_key_refuses_the_boot() {
 fn unparsable_key_refuses_the_boot() {
     let path = temp_key("garbage", b"not a key\n", 0o600);
     let err = load_signing_key(&path).expect_err("garbage must be refused");
-    assert!(matches!(err, engine::error::CoreError::Config(_)), "{err}");
+    assert!(matches!(err, domain::error::CoreError::Config(_)), "{err}");
     std::fs::remove_file(&path).unwrap();
 }

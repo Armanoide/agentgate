@@ -19,21 +19,24 @@ agent (agent1)                      gateway                          target (hos
 4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`) or the MCP form — both POST `/api/decision` to the gateway, which resolves the id, guards the host pin and runs the flow. Approval places a grant — (agent, family, host), 2-hour TTL, in Redis — and journals the decision. The waiting client re-submits `/api/command`; this time the grant is there, and the command executes. The call authenticates by the agent key's signature under the `agentgate-decision` namespace; `decided_by` is self-reported by the front — an honesty boundary, not yet a hard per-operator one.
 5. **Execution.** The gateway obtains throwaway SSH credentials (OpenBao-signed certificate, 10-minute TTL) and connects to the target as user `agent`, accepting only the pinned host key. Output is redacted (PEM blocks, tokens, `password=`/`token=` values) before it goes back to the agent.
 
-## The seven crates
+## The crates
 
 | Crate | Responsibility |
 |---|---|
-| `engine` | Pure logic, zero I/O: command model, levels, exit codes, classification, forbidden patterns, policy, grant matching, hash chain, redaction, config types, the approve/deny decision flows (`decisions`), the port traits. |
-| `gateway` | I/O adapters + API: HTTP/TLS front (`/api/command`, `/api/status`, `/api/decision`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
+| `domain` | Pure logic, zero I/O: command model, levels, exit codes, classification, forbidden patterns, policy, grant matching, hash chain, redaction, config types, the wire contract. |
+| `application` | Use-cases and ports: the six port traits (`ports`), the approve/deny flows (`decisions`, `decision`), the submit flow (`command`). Orchestration over the ports — no HTTP types, no store implementations. |
+| `gateway` | Transport + I/O adapters: HTTP/TLS front (`/api/command`, `/api/status`, `/api/decision`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
 | `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Redis grant store, Redis approval-request store. |
 | `signer` | The enforcement point: a separate binary under a dedicated Unix user that answers signing requests over a Unix socket, only with a valid grant in Redis. |
 | `client` | The agent-facing library behind `agentgate run`: sign, POST (`/api/command`, `/api/status`, `/api/decision`), poll, wait, exit code; client config resolution (flag > env > file). |
 | `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` / `identity` — approve/deny POST `/api/decision`, the CLI never touches the stores. Honest exit codes. |
-| `fakes` | In-memory fakes for every port — the whole flow runs in tests without Postgres, Redis, OpenBao or SSH. |
+| `mcp` | The MCP server front for operators: tools over stdio calling the same client API. |
+| `memory` | In-memory adapters for every port — the whole flow runs in tests without Postgres, Redis, OpenBao or SSH. Also linked into the gateway binary behind the `fake-backend` feature (demo mode). |
+| `fixtures` | Shared typed test fixtures (dev-dependency only, never linked into a binary). |
 
 ## Ports & adapters
 
-`engine::ports` defines six traits; the binary crates implement them. The engine never touches the network, a disk or a socket — which is why the entire authorization path is testable against `fakes`.
+`application::ports` defines six traits; the adapter crates implement them. The domain and application crates never touch the network, a disk or a socket — which is why the entire authorization path is testable against `memory`.
 
 | Port | Adapter | Notes |
 |---|---|---|

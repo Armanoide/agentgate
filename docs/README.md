@@ -25,8 +25,8 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 
 | Area | State | Where |
 |---|---|---|
-| Command classification (L1/L2/L3, fail-closed) | implemented | `src/engine` |
-| Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/engine` |
+| Command classification (L1/L2/L3, fail-closed) | implemented | `src/domain` |
+| Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/domain` |
 | HTTPS API (`POST /api/command`, `POST /api/status`, `POST /api/decision`) | implemented | `src/gateway` |
 | Throwaway SSH certs via OpenBao (10 min) | implemented | `src/gateway` |
 | SSH execution with pinned host keys | implemented | `src/gateway` |
@@ -35,7 +35,7 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 | Separate signer over Unix socket | implemented | `src/signer` |
 | Agent client with approval wait | implemented | `src/client` |
 | Terminal approve/deny | implemented | `src/cli` |
-| Output redaction (keys, tokens, password pairs) | implemented | `src/engine` |
+| Output redaction (keys, tokens, password pairs) | implemented | `src/domain` |
 | ntfy alerts on audit tampering | implemented | `src/gateway` |
 | Web console | planned, not implemented | — |
-| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `src/engine` |
+| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `src/domain` |

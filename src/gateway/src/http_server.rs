@@ -9,7 +9,7 @@ use crate::auth::parse_registered_keys;
 use crate::wire::wire;
 use anyhow::Context;
 use axum::{http::StatusCode, Router};
-use engine::config::GatewayConfig;
+use domain::config::GatewayConfig;
 use std::fs;
 use std::path::PathBuf;
 use tower_http::trace::{

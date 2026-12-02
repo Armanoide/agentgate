@@ -3,12 +3,12 @@
 //! contract is pinned by the signer: one JSON line in, one JSON
 //! line out — `{"signature":"<base64>"}` or `{"error":"<raison>"}`.
 
+use application::ports::SignerClient;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::model::SignatureRequest;
-use engine::ports::SignerClient;
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::model::SignatureRequest;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;

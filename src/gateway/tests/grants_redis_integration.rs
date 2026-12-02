@@ -4,10 +4,10 @@
 //! machines without docker access.
 
 use db::build_grant_store;
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::grant::{decode_grant, encode_grant, grant_key};
-use engine::model::Grant;
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::grant::{decode_grant, encode_grant, grant_key};
+use domain::model::Grant;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};

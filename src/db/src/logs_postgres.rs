@@ -1,17 +1,17 @@
 //! Postgres adapter for the `LogStore` port: two append-only chained tables.
-//! The hash chain is core's (`row_hash` + `Canonical`) — this adapter only
+//! The hash chain is domain's (`row_hash` + `Canonical`) — this adapter only
 //! serializes appends (advisory lock) so two concurrent writers cannot fork
 //! the chain by reading the same head.
 
+use application::ports::LogStore;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use engine::config::GatewayConfig;
-use engine::error::CoreError;
-use engine::hash_chain::{row_hash, Canonical, ChainEntry, GENESIS_HASH};
-use engine::model::{
+use domain::config::GatewayConfig;
+use domain::error::CoreError;
+use domain::hash_chain::{row_hash, Canonical, ChainEntry, GENESIS_HASH};
+use domain::model::{
     CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Level, LogFilter,
 };
-use engine::ports::LogStore;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 use tokio::sync::OnceCell;
@@ -369,7 +369,7 @@ fn command_from_row(row: &Row) -> Result<CommandRecord, CoreError> {
     })
 }
 
-// Column name mapping mirrors core's hash_chain — the text+CHECK columns
+// Column name mapping mirrors domain's hash_chain — the text+CHECK columns
 // store these exact strings; CHECK keeps the DB honest on the way in.
 fn command_chain_from_row(row: &Row) -> Result<ChainEntry<CommandRecord>, CoreError> {
     Ok(ChainEntry {

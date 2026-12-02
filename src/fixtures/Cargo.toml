@@ -1,0 +1,13 @@
+[package]
+name = "fixtures"
+version.workspace = true
+edition.workspace = true
+
+# dev-dependencies only — never a dependency of any binary crate.
+# deps are unbound dev-deps: fixtures itself contains no production code.
+
+[dependencies]
+domain = { workspace = true }
+rand_core = { workspace = true }
+ssh-key = { workspace = true }
+base64 = { workspace = true }
