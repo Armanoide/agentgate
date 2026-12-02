@@ -32,7 +32,7 @@ agentgate run "df -h" machineA \
 ```
 
 - `<commande>` is the command text, `<cible>` the target host. `--user` selects the target Unix user (default `agent`).
-- Flag wins, env is the fallback: `--gateway` ← `$AGENTGATE_GATEWAY_URL`, `--agent-key` ← `$AGENTGATE_AGENT_KEY`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` (https:// URLs only, unset means system roots). Missing gateway URL or agent key: `missing gateway URL — pass --gateway or set $AGENTGATE_GATEWAY_URL` / `missing agent key — pass --agent-key or set $AGENTGATE_AGENT_KEY`, exit 2.
+- Flag wins, then env, then the client config file: `--gateway` ← `$AGENTGATE_GATEWAY_URL` ← `gateway_url`, `--agent-key` ← `$AGENTGATE_AGENT_KEY` ← `agent_key`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` ← `gateway_ca` (https:// URLs only, unset means system roots). Missing gateway URL or agent key after all three sources: `missing gateway URL — pass --gateway, set $AGENTGATE_GATEWAY_URL or add gateway_url to <path>` / `missing agent key — …`, exit 2.
 - The agent key must be an owner-only (`chmod 600`) OpenSSH Ed25519 key — the client refuses anything else, exit 2.
 - L1 read: the gateway answers `executed`, stdout carries the target command's output (secrets redacted) and the exit code is the target command's own.
 
@@ -50,47 +50,44 @@ Approval wait — an L2/L3 command with no valid grant comes back `pending` and 
 
 ## agentgate approve
 
-Approve an open approval request: places a grant for (agent, family, host) with a 2-hour TTL and journals the decision under `$USER`.
+Approve an open approval request: POST `/decision` with the request id — the gateway resolves the id to its scope, guards the host pin, places a grant for (agent, family, host) with a 2-hour TTL and journals the decision under `decided_by`. The CLI never opens Redis or Postgres.
 
-- `agentgate approve <request-id> | <agent> <family> <host> [--config <path>]`
+- `agentgate approve <request-id> [--config <path>]`
 
 ```sh
 agentgate approve a7f2-9c3d
-# legacy exact-scope form
-agentgate approve harnessA "docker restart" machineA
 ```
 
-Verified success output (stdout):
+- Exactly one positional — the request id the gateway handed the agent. Any other count is a usage error (exit 2); the legacy `<agent> <family> <host>` scope form is gone.
+- Client config resolution per value: flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`--config` → `$AGENTGATE_CONFIG` → `~/.config/agentgate.toml`, Windows `%APPDATA%\agentgate.toml`). A missing file is fine; the gateway's `gateway.toml` is never read here.
+- The body is signed under the `agentgate-decision` namespace with a fresh `ts`; `decided_by` comes from `$USER` (missing: `missing operator identity: set $USER`, exit 2).
+- Success output (stdout):
 
 ```text
-approved: grant placed (TTL 2 h) for (harnessA, docker restart, machineA)
+approved
 ```
 
-- One positional is the request id the gateway handed the agent; three are the legacy exact scope. Any other count is a usage error (exit 2).
-- Config resolution: `--config` → `$AGENTGATE_CONFIG` → `/etc/agentgate/gateway.toml`.
-- The host must be pinned in the config, otherwise: `host machineA not pinned in config — refusing approval`, exit 6.
-- Refusals print `refused: <reason>` and exit 6 — the reasons in the code are `no open request for (agent, family, host)`, `unknown request id — no open request`, `request expired — resubmit the command`, `host key changed since the request — re-approve`.
-- A store failure is reported honestly, exit 9: `approve failed: <error> — the grant may already be placed; check Redis/Postgres before re-running`.
+- `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host machineA not pinned in config — refusing`.
+- Gateway store failures arrive as `refused: backend error: <error>` (exit 6); a connection failure to the gateway exits 9, a config/usage problem exits 2.
 
 ## agentgate deny
 
-Deny an open approval request with a reason: journals the denial and closes the request. No grant is placed.
+Deny an open approval request with a reason: POST `/decision` — the gateway journals the denial and closes the request. No grant is placed.
 
-- `agentgate deny <request-id> | <agent> <family> <host> --reason <motif> [--config <path>]`
+- `agentgate deny <request-id> --reason <motif> [--config <path>]`
 
 ```sh
 agentgate deny a7f2-9c3d --reason "not today"
-# legacy exact-scope form
-agentgate deny harnessA "docker restart" machineA --reason "not today"
 ```
 
-Verified success output (stdout):
+- `--reason` is required (empty counts as missing, exit 2). Same config resolution and signing as approve.
+- Success output (stdout):
 
 ```text
 denied: not today
 ```
 
-- `--reason` is required. Same exit-code shape as approve: 0 denied, 2 usage, 6 refused (including the not-pinned host), 9 store failure (`deny failed: <error>`).
+- Same exit-code shape as approve: 0 denied, 2 usage, 6 refused/expired, 9 gateway connection failure.
 
 ## agentgate-signer
 
@@ -109,11 +106,12 @@ agentgate-signer /etc/agentgate/signer.toml
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `AGENTGATE_CONFIG` | `serve`, `approve`, `deny`, `agentgate-signer` | Config path when `--config` (or the signer's first argument) is absent. The CLI falls through to `/etc/agentgate/gateway.toml`; the signer has no default — empty means usage error. |
-| `AGENTGATE_GATEWAY_URL` | `run` | Gateway URL when `--gateway` is absent. |
-| `AGENTGATE_AGENT_KEY` | `run` | Path to the agent's OpenSSH Ed25519 key when `--agent-key` is absent. |
-| `AGENTGATE_GATEWAY_CA` | `run` | PEM of the gateway certificate to trust when `--gateway-ca` is absent; unset trusts system roots. https:// URLs only — ignored (with a warning) when the gateway URL is http://. |
-| `USER` | `approve`, `deny` | Operator identity recorded in the decision journal. Missing or empty: `missing operator identity: set $USER`, exit 2. |
+| `AGENTGATE_CONFIG` | `serve`, `agentgate-signer` | Gateway/signer config path when `--config` (or the signer's first argument) is absent. The CLI `serve` falls through to `/etc/agentgate/gateway.toml`; the signer has no default — empty means usage error. |
+| `AGENTGATE_CONFIG` | `run`, `approve`, `deny`, `agentgate-mcp` | Client config file path when no flag is given (else `~/.config/agentgate.toml`, Windows `%APPDATA%\agentgate.toml`) — carries `gateway_url`, `agent_key`, optional `gateway_ca`. Never the gateway's `gateway.toml`. |
+| `AGENTGATE_GATEWAY_URL` | `run`, `approve`, `deny`, `agentgate-mcp` | Gateway URL when the flag/env chain needs a fallback to the client config file. |
+| `AGENTGATE_AGENT_KEY` | `run`, `approve`, `deny`, `agentgate-mcp` | Path to the agent's OpenSSH Ed25519 key. |
+| `AGENTGATE_GATEWAY_CA` | `run`, `approve`, `deny`, `agentgate-mcp` | PEM of the gateway certificate to trust; unset trusts system roots. https:// URLs only — ignored (with a warning) when the gateway URL is http://. |
+| `USER` | `approve`, `deny`, `agentgate-mcp` | Operator identity sent as `decided_by` and recorded in the decision journal. Missing or empty: `missing operator identity: set $USER`, exit 2. |
 
 ## Exit codes
 

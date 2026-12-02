@@ -1,15 +1,12 @@
-//! The real clap surface for approve/deny: 1 positional = request id,
-//! 3 = legacy scope. Executed ungated so plain `cargo test` proves the
-//! grammar, not just the sandbox-gated integration file.
+//! The real clap surface for approve/deny: one positional is the request id
+//! — the legacy 3-positional scope form is dropped and is a usage error.
+//! Executed ungated so plain `cargo test` proves the grammar, not just the
+//! sandbox-gated integration file.
 
 use std::process::Command;
-use std::time::Duration;
 
 use clap::Parser;
-use cli::{resolve_scope, run_approve, run_deny, ApproveArgs, Cli, Commands, DenyArgs};
-use engine::model::{ApprovalRequest, DecisionOutcome, Level};
-use engine::ports::{ApprovalStore, GrantStore};
-use fakes::{FakeApprovalStore, FakeGrantStore, FakeLogStore};
+use cli::{Cli, Commands};
 
 fn parse(cmd: &[&str]) -> Commands {
     Cli::try_parse_from(cmd)
@@ -17,156 +14,34 @@ fn parse(cmd: &[&str]) -> Commands {
         .command
 }
 
-fn request(id: Option<&str>) -> ApprovalRequest {
-    ApprovalRequest {
-        id: id.map(str::to_string),
-        agent: "harnessA".into(),
-        target_host: "machineA".into(),
-        family: "docker restart".into(),
-        level: Level::L3,
-        command_raw: "docker restart nginx".into(),
-        host_key: "".into(),
-    }
-}
-
-#[tokio::test]
-async fn approve_by_id_parses_then_grants_the_resolved_scope() {
-    let Commands::Approve { targets, .. } = parse(&["agentgate", "approve", "a7f2-9c3d"]) else {
+#[test]
+fn approve_takes_exactly_one_positional_id() {
+    let Commands::Approve { id, config } = parse(&["agentgate", "approve", "a7f2-9c3d"]) else {
         panic!("expected approve");
     };
-    assert_eq!(targets, ["a7f2-9c3d"]);
-
-    let approvals = FakeApprovalStore::default();
-    let grants = FakeGrantStore::default();
-    let logs = FakeLogStore::default();
-    approvals
-        .create(&request(Some("a7f2-9c3d")), Duration::from_secs(300))
-        .await
-        .expect("create");
-    approvals
-        .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
-        .await
-        .expect("mapping");
-
-    let (id, agent, family, host) = resolve_scope(&approvals, "approve", &targets)
-        .await
-        .expect("parsed id resolves to its scope");
-    assert_eq!(id.as_deref(), Some("a7f2-9c3d"), "the id form");
-    let args = ApproveArgs {
-        agent: agent.clone(),
-        family: family.clone(),
-        host: host.clone(),
-    };
-    run_approve(&approvals, &grants, &logs, &args, "", "operatorA")
-        .await
-        .expect("approve runs on the parsed targets");
-
-    assert!(
-        grants
-            .check(&agent, &family, &host)
-            .await
-            .unwrap()
-            .is_some(),
-        "grant placed on the parsed scope"
-    );
-    assert_eq!(
-        approvals.mapping_get("a7f2-9c3d").await.unwrap(),
-        None,
-        "the id is dead after the approval"
-    );
-}
-
-#[tokio::test]
-async fn legacy_three_positional_approve_and_deny_parse_then_run() {
-    let Commands::Approve { targets, .. } = parse(&[
-        "agentgate",
-        "approve",
-        "harnessA",
-        "docker restart",
-        "machineA",
-    ]) else {
-        panic!("expected approve");
-    };
-    assert_eq!(targets, ["harnessA", "docker restart", "machineA"]);
-
-    let approvals = FakeApprovalStore::default();
-    let grants = FakeGrantStore::default();
-    let logs = FakeLogStore::default();
-
-    // legacy request without an id — resolves only by exact scope
-    approvals
-        .create(&request(None), Duration::from_secs(300))
-        .await
-        .expect("create");
-    let (id, agent, family, host) = resolve_scope(&approvals, "approve", &targets)
-        .await
-        .expect("legacy scope passes through");
-    assert_eq!(id, None, "the legacy form carries no id");
-    let args = ApproveArgs {
-        agent: agent.clone(),
-        family: family.clone(),
-        host: host.clone(),
-    };
-    run_approve(&approvals, &grants, &logs, &args, "", "operatorA")
-        .await
-        .expect("legacy approve runs");
-    assert!(grants
-        .check(&agent, &family, &host)
-        .await
-        .unwrap()
-        .is_some());
-
-    let Commands::Deny {
-        targets, reason, ..
-    } = parse(&[
-        "agentgate",
-        "deny",
-        "harnessA",
-        "docker restart",
-        "machineA",
-        "--reason",
-        "not now",
-    ])
-    else {
-        panic!("expected deny");
-    };
-    assert_eq!(targets, ["harnessA", "docker restart", "machineA"]);
-    assert_eq!(reason, "not now");
-
-    approvals
-        .create(&request(None), Duration::from_secs(300))
-        .await
-        .expect("create");
-    let (_id, agent, family, host) = resolve_scope(&approvals, "deny", &targets)
-        .await
-        .expect("legacy deny scope");
-    let args = DenyArgs {
-        agent,
-        family,
-        host,
-        reason,
-    };
-    run_deny(&approvals, &logs, &args, "", "operatorA")
-        .await
-        .expect("legacy deny runs");
-    let decisions = logs.decisions();
-    assert_eq!(
-        decisions.len(),
-        2,
-        "the approve and the deny are both journaled"
-    );
-    assert_eq!(decisions[1].outcome, DecisionOutcome::Denied);
+    assert_eq!(id, "a7f2-9c3d");
+    assert_eq!(config, None);
 }
 
 #[test]
-fn wrong_arity_is_rejected_by_clap_with_exit_two() {
-    // parse failure exits before config or store access — nothing can execute.
-    // 2 positionals is valid clap grammar (num_args 1..=3) and falls to the
-    // resolve_scope backstop — covered at lib level, not here.
+fn deny_takes_one_id_and_a_reason() {
+    let Commands::Deny { id, reason, config } =
+        parse(&["agentgate", "deny", "a7f2-9c3d", "--reason", "not now"])
+    else {
+        panic!("expected deny");
+    };
+    assert_eq!(id, "a7f2-9c3d");
+    assert_eq!(reason, "not now");
+    assert_eq!(config, None);
+}
+
+#[test]
+fn legacy_three_positional_is_now_a_usage_error() {
     let bin = env!("CARGO_BIN_EXE_agentgate");
     let cases: Vec<Vec<&str>> = vec![
         vec!["approve"],
-        vec!["approve", "harnessA", "docker restart", "machineA", "extra"],
+        vec!["approve", "harnessA", "docker restart", "machineA"],
+        vec!["approve", "a7f2-9c3d", "extra"],
         vec!["deny"],
         vec!["deny", "a7f2-9c3d"], // missing --reason
         vec![
@@ -174,7 +49,6 @@ fn wrong_arity_is_rejected_by_clap_with_exit_two() {
             "harnessA",
             "docker restart",
             "machineA",
-            "extra",
             "--reason",
             "x",
         ],
@@ -195,4 +69,32 @@ fn wrong_arity_is_rejected_by_clap_with_exit_two() {
             "`agentgate {case:?}` must print usage"
         );
     }
+}
+
+#[test]
+fn empty_id_and_empty_reason_are_usage_errors_before_any_network() {
+    let bin = env!("CARGO_BIN_EXE_agentgate");
+    let out = Command::new(bin)
+        .args(["approve", ""])
+        .env("USER", "tester")
+        .output()
+        .expect("binary must run");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("request id"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = Command::new(bin)
+        .args(["deny", "a7f2-9c3d", "--reason", "  "])
+        .env("USER", "tester")
+        .output()
+        .expect("binary must run");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--reason"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

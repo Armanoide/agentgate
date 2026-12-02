@@ -1,12 +1,12 @@
 //! `agentgate-mcp` — MCP front for the command-run flow. Thin framing only:
 //! classification, grants and enforcement stay gateway-side; the approval
-//! answer reuses the CLI's `run_approve`/`run_deny` path over the same stores.
+//! answer POSTs `/decision` — the MCP never touches stores or gateway config.
 //!
 //! The approval dialog uses the modern MRTR pattern (protocol `2026-07-28`):
 //! round 1 POSTs `/command`; a `pending` envelope answers `inputRequired`
 //! with one form elicitation (approve/deny) plus an HMAC-sealed `requestState`.
 //! The client renders the form and retries; round 2 verifies the state, then
-//! places the grant (approve) or journals the denial (deny) and re-POSTs.
+//! POSTs `/decision` and re-POSTs `/command` (approve) or reports the denial.
 
 use rmcp::{
     model::{
@@ -22,12 +22,10 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ssh_key::PrivateKey;
-use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::classification::classify;
-use engine::config::GatewayConfig;
 use engine::model::Level;
-use engine::ports::{ApprovalStore, GrantStore, LogStore};
 
 mod error;
 
@@ -38,6 +36,15 @@ pub const TOOL_NAME: &str = "run";
 
 /// The key under which the approval form rides in `inputRequests`/`inputResponses`.
 pub const FORM_KEY: &str = "form";
+
+/// Unix seconds for the signed decision body — the gateway's freshness
+/// window judges it.
+fn now_ts() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 /// Tool arguments, as the agent sends them.
 #[derive(Debug, Deserialize)]
@@ -91,37 +98,30 @@ impl Gateway {
         };
         Ok(client::post_command(&self.http, &run_args, &self.key).await?)
     }
+
+    /// POST `/decision` once — the operator's round-2 answer, gateway-side
+    /// resolved. No store access here, ever.
+    pub async fn post_decision(
+        &self,
+        body: &client::DecisionRequest,
+    ) -> Result<client::DecisionResponse, McpError> {
+        Ok(client::post_decision(&self.http, &self.url, &self.key, body).await?)
+    }
 }
 
-/// The MCP server: one `run` tool over the gateway + the CLI's approval stores.
+/// The MCP server: one `run` tool over the gateway — round 2 answers go
+/// through `/decision`, so no stores and no gateway config live here.
 pub struct AgentGateMcp {
     gateway: Gateway,
-    config: GatewayConfig,
-    approvals: Arc<dyn ApprovalStore>,
-    grants: Arc<dyn GrantStore>,
-    logs: Arc<dyn LogStore>,
     codec: RequestStateCodec,
-    /// The human who answers the form ($USER at startup) — journaled as decided_by.
+    /// The human who answers the form ($USER at startup) — sent as decided_by.
     operator: Option<String>,
 }
 
 impl AgentGateMcp {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        gateway: Gateway,
-        config: GatewayConfig,
-        approvals: Arc<dyn ApprovalStore>,
-        grants: Arc<dyn GrantStore>,
-        logs: Arc<dyn LogStore>,
-        codec: RequestStateCodec,
-        operator: Option<String>,
-    ) -> Self {
+    pub fn new(gateway: Gateway, codec: RequestStateCodec, operator: Option<String>) -> Self {
         Self {
             gateway,
-            config,
-            approvals,
-            grants,
-            logs,
             codec,
             operator,
         }
@@ -201,8 +201,8 @@ impl AgentGateMcp {
         Ok(InputRequiredResult::new(Some(input_requests), Some(sealed)).into())
     }
 
-    /// Round 2: verify the echoed state, read the decision, act through the
-    /// CLI's own approve/deny flows (guard + TTL enforced inside them).
+    /// Round 2: verify the echoed state, read the decision, answer through the
+    /// gateway's `/decision` endpoint (guard, pin and TTL enforced there).
     async fn answer(
         &self,
         sealed: &str,
@@ -239,30 +239,33 @@ impl AgentGateMcp {
 
     async fn approve(&self, pending: &Pending) -> Result<CallToolResponse, ErrorData> {
         let operator = self.operator()?;
-        let scope = cli::resolve_scope(
-            &*self.approvals,
-            "approve",
-            std::slice::from_ref(&pending.id),
-        )
-        .await
-        .map_err(|e| report(&e))?;
-        let (_, agent, family, host) = scope;
-        let pin = self.pinned(&host)?;
-        let args = cli::ApproveArgs {
-            agent: agent.clone(),
-            family: family.clone(),
-            host: host.clone(),
+        let decision = client::DecisionRequest {
+            id: pending.id.clone(),
+            decision: client::DecisionKind::Approve,
+            decided_by: operator.to_string(),
+            reason: None,
+            ts: now_ts(),
         };
-        cli::run_approve(
-            &*self.approvals,
-            &*self.grants,
-            &*self.logs,
-            &args,
-            &pin,
-            operator,
-        )
-        .await
-        .map_err(|e| report(&e))?;
+        let answer = self
+            .gateway
+            .post_decision(&decision)
+            .await
+            .map_err(tool_error)?;
+        match answer.statut.as_str() {
+            "granted" => {}
+            "denied" | "expired" | "refused" => {
+                return Err(ErrorData::invalid_params(
+                    format!("refused: {}", answer.raison.unwrap_or_default()),
+                    None,
+                ))
+            }
+            other => {
+                return Err(ErrorData::internal_error(
+                    format!("unexpected /decision statut: {other}"),
+                    None,
+                ))
+            }
+        }
         // The grant is placed — re-submit and let the gateway execute it. A
         // second `pending` would mean the grant did not take: honest error.
         let envelope = self
@@ -285,42 +288,39 @@ impl AgentGateMcp {
 
     async fn deny(&self, pending: &Pending, reason: &str) -> Result<CallToolResponse, ErrorData> {
         let operator = self.operator()?;
-        let (_, agent, family, host) =
-            cli::resolve_scope(&*self.approvals, "deny", std::slice::from_ref(&pending.id))
-                .await
-                .map_err(|e| report(&e))?;
-        let pin = self.pinned(&host)?;
-        let args = cli::DenyArgs {
-            agent,
-            family,
-            host,
-            reason: reason.into(),
+        let decision = client::DecisionRequest {
+            id: pending.id.clone(),
+            decision: client::DecisionKind::Deny,
+            decided_by: operator.to_string(),
+            reason: Some(reason.into()),
+            ts: now_ts(),
         };
-        let message = cli::run_deny(&*self.approvals, &*self.logs, &args, &pin, operator)
+        let answer = self
+            .gateway
+            .post_decision(&decision)
             .await
-            .map_err(|e| report(&e))?;
-        Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into())
+            .map_err(tool_error)?;
+        match answer.statut.as_str() {
+            "denied" => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "denied: {}",
+                answer.raison.unwrap_or_default()
+            ))])
+            .into()),
+            "expired" | "refused" => Err(ErrorData::invalid_params(
+                format!("refused: {}", answer.raison.unwrap_or_default()),
+                None,
+            )),
+            other => Err(ErrorData::internal_error(
+                format!("unexpected /decision statut: {other}"),
+                None,
+            )),
+        }
     }
 
     fn operator(&self) -> Result<&str, ErrorData> {
         self.operator
             .as_deref()
             .ok_or_else(|| ErrorData::internal_error("missing operator identity: set $USER", None))
-    }
-
-    fn pinned(&self, host: &str) -> Result<String, ErrorData> {
-        self.config
-            .hosts
-            .iter()
-            .find(|h| h.host == host)
-            .map(|h| h.host_key.clone())
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                ErrorData::invalid_params(
-                    format!("host {host} not pinned in config — refusing"),
-                    None,
-                )
-            })
     }
 }
 
@@ -337,7 +337,7 @@ impl ServerHandler for AgentGateMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let schema: Arc<rmcp::model::JsonObject> = serde_json::from_value(json!({
+        let schema: std::sync::Arc<rmcp::model::JsonObject> = serde_json::from_value(json!({
             "type": "object",
             "properties": {
                 "commande": {"type": "string", "description": "The shell command to run"},
@@ -422,27 +422,15 @@ fn tool_error(error: impl std::fmt::Display) -> ErrorData {
     ErrorData::internal_error(error.to_string(), None)
 }
 
-fn report(error: &cli::ApproveError) -> ErrorData {
-    match error {
-        cli::ApproveError::Refused(reason) => {
-            ErrorData::invalid_params(format!("refused: {reason}"), None)
-        }
-        other => tool_error(other.message()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::model::{ApprovalRequest, DecisionOutcome, Level};
-    use fakes::{FakeApprovalStore, FakeClock, FakeGrantStore, FakeLogStore};
     use ssh_key::Algorithm;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     };
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     /// Raw-socket fake gateway: canned bodies in order, paths recorded.
     async fn fake_gateway(
@@ -500,23 +488,6 @@ mod tests {
         (format!("http://{addr}"), seen, key_path)
     }
 
-    fn config() -> GatewayConfig {
-        GatewayConfig::from_toml(
-            r#"
-listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "postgres://127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/tmp/agentgate-test.sock"
-
-[[hosts]]
-host = "machineA"
-host_key = "ssh-ed25519 AAAA machineA"
-"#,
-        )
-        .expect("config")
-    }
-
     async fn server(
         bodies: Vec<&'static str>,
     ) -> (AgentGateMcp, Arc<Mutex<Vec<String>>>, std::path::PathBuf) {
@@ -527,48 +498,14 @@ host_key = "ssh-ed25519 AAAA machineA"
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut codec_key);
         let server = AgentGateMcp::new(
             Gateway::new(url, http, key),
-            config(),
-            Arc::new(FakeApprovalStore::default()),
-            Arc::new(FakeGrantStore::default()),
-            Arc::new(FakeLogStore::default()),
             RequestStateCodec::try_new(codec_key.to_vec()).expect("codec"),
             Some("operatorA".into()),
         );
         (server, seen, key_path)
     }
 
-    /// Same server but with fakes the test keeps handles to.
-    async fn server_with_fakes(
-        bodies: Vec<&'static str>,
-        clock: Arc<FakeClock>,
-    ) -> (
-        AgentGateMcp,
-        Arc<FakeApprovalStore>,
-        Arc<FakeGrantStore>,
-        Arc<FakeLogStore>,
-        std::path::PathBuf,
-    ) {
-        let (url, _seen, key_path) = fake_gateway(bodies).await;
-        let key = client::load_key(&key_path).expect("key");
-        let http = client::build_client(None).expect("http client");
-        let mut codec_key = [0u8; 32];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut codec_key);
-        let approvals = Arc::new(FakeApprovalStore::with_clock(clock));
-        let grants = Arc::new(FakeGrantStore::default());
-        let logs = Arc::new(FakeLogStore::default());
-        let server = AgentGateMcp::new(
-            Gateway::new(url, http, key),
-            config(),
-            approvals.clone(),
-            grants.clone(),
-            logs.clone(),
-            RequestStateCodec::try_new(codec_key.to_vec()).expect("codec"),
-            Some("operatorA".into()),
-        );
-        (server, approvals, grants, logs, key_path)
-    }
-
     const PENDING: &str = r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#;
+    const GRANTED: &str = r#"{"statut":"granted","code_retour":0}"#;
 
     fn params() -> RunToolParams {
         RunToolParams {
@@ -576,29 +513,6 @@ host_key = "ssh-ed25519 AAAA machineA"
             cible: "machineA".into(),
             user: "agent".into(),
         }
-    }
-
-    fn request(id: &str) -> ApprovalRequest {
-        ApprovalRequest {
-            id: Some(id.into()),
-            agent: "harnessA".into(),
-            target_host: "machineA".into(),
-            family: "docker restart".into(),
-            level: Level::L3,
-            command_raw: "docker restart nginx".into(),
-            host_key: "ssh-ed25519 AAAA machineA".into(),
-        }
-    }
-
-    async fn open_request(approvals: &FakeApprovalStore, id: &str) {
-        approvals
-            .create(&request(id), Duration::from_secs(300))
-            .await
-            .expect("create");
-        approvals
-            .mapping_create(id, "harnessA", "docker restart", "machineA")
-            .await
-            .expect("mapping");
     }
 
     fn form_response(decision: &str) -> InputResponses {
@@ -614,12 +528,21 @@ host_key = "ssh-ed25519 AAAA machineA"
         result.content[0].as_text().expect("text").text.clone()
     }
 
+    /// Round 1's sealed state, ready for a round-2 call.
+    async fn sealed_state(server: &AgentGateMcp) -> String {
+        match server
+            .route_run(params(), None, None)
+            .await
+            .expect("round 1")
+        {
+            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
+            other => panic!("pending must elicit, got {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn pending_first_round_returns_input_required_form() {
-        let (server, seen, key) = server(vec![
-            r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#,
-        ])
-        .await;
+        let (server, seen, key) = server(vec![PENDING]).await;
         let response = server
             .route_run(params(), None, None)
             .await
@@ -693,111 +616,57 @@ host_key = "ssh-ed25519 AAAA machineA"
     }
 
     #[tokio::test]
-    async fn approve_round_places_grant_executes_and_closes_ask() {
-        let clock = Arc::new(FakeClock::default());
-        let (server, approvals, grants, logs, key) = server_with_fakes(
-            vec![
-                PENDING,
-                r#"{"statut":"executed","sortie":"restarted","code_retour":0}"#,
-            ],
-            clock,
-        )
+    async fn approve_round_posts_decision_then_executes() {
+        let (server, seen, key) = server(vec![
+            PENDING,
+            GRANTED,
+            r#"{"statut":"executed","sortie":"restarted","code_retour":0}"#,
+        ])
         .await;
-        open_request(&approvals, "a7f2-9c3d").await;
+        let sealed = sealed_state(&server).await;
 
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
         let response = server
             .route_run(params(), Some(sealed), Some(form_response("approve")))
             .await
             .expect("round 2");
 
         assert_eq!(text_of(&response), "restarted");
-        assert!(
-            grants
-                .check("harnessA", "docker restart", "machineA")
-                .await
-                .unwrap()
-                .is_some(),
-            "grant placed"
-        );
-        let decisions = logs.decisions();
-        assert_eq!(decisions.len(), 1);
-        assert_eq!(decisions[0].outcome, DecisionOutcome::Approved);
-        assert_eq!(decisions[0].decided_by, "operatorA");
-        assert!(approvals
-            .get("harnessA", "docker restart", "machineA")
-            .await
-            .unwrap()
-            .is_none());
         assert_eq!(
-            approvals.mapping_get("a7f2-9c3d").await.unwrap(),
-            None,
-            "id is dead"
+            *seen.lock().unwrap(),
+            vec!["/command", "/decision", "/command"],
+            "answer goes through /decision, then the granted re-submit"
         );
         let _ = std::fs::remove_file(key);
     }
 
     #[tokio::test]
-    async fn deny_round_journals_denial_and_closes_ask() {
-        let clock = Arc::new(FakeClock::default());
-        let (server, approvals, grants, logs, key) = server_with_fakes(vec![PENDING], clock).await;
-        open_request(&approvals, "a7f2-9c3d").await;
+    async fn deny_round_posts_decision_and_reports_denied() {
+        let (server, seen, key) = server(vec![
+            PENDING,
+            r#"{"statut":"denied","raison":"declined in approval dialog","code_retour":0}"#,
+        ])
+        .await;
+        let sealed = sealed_state(&server).await;
 
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
         let response = server
             .route_run(params(), Some(sealed), Some(form_response("deny")))
             .await
             .expect("round 2");
 
         assert!(text_of(&response).starts_with("denied:"));
-        let decisions = logs.decisions();
-        assert_eq!(decisions.len(), 1);
-        assert_eq!(decisions[0].outcome, DecisionOutcome::Denied);
-        assert_eq!(decisions[0].decided_by, "operatorA");
-        assert!(
-            grants
-                .check("harnessA", "docker restart", "machineA")
-                .await
-                .unwrap()
-                .is_none(),
-            "no grant on denial"
-        );
-        assert!(approvals
-            .get("harnessA", "docker restart", "machineA")
-            .await
-            .unwrap()
-            .is_none());
+        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/decision"]);
         let _ = std::fs::remove_file(key);
     }
 
     #[tokio::test]
     async fn cancelled_form_denies_fail_closed() {
-        let clock = Arc::new(FakeClock::default());
-        let (server, approvals, grants, logs, key) = server_with_fakes(vec![PENDING], clock).await;
-        open_request(&approvals, "a7f2-9c3d").await;
+        let (server, seen, key) = server(vec![
+            PENDING,
+            r#"{"statut":"denied","raison":"cancelled in approval dialog","code_retour":0}"#,
+        ])
+        .await;
+        let sealed = sealed_state(&server).await;
 
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
         let cancel: InputResponses = [(
             FORM_KEY.into(),
             serde_json::to_value(ElicitResult::new(ElicitationAction::Cancel)).unwrap(),
@@ -808,33 +677,23 @@ host_key = "ssh-ed25519 AAAA machineA"
             .await
             .expect("round 2");
 
-        assert_eq!(logs.decisions()[0].outcome, DecisionOutcome::Denied);
         assert_eq!(
-            logs.decisions()[0].reason,
-            Some("cancelled in approval dialog".into())
+            *seen.lock().unwrap(),
+            vec!["/command", "/decision"],
+            "cancel posts a deny decision"
         );
-        assert!(grants
-            .check("harnessA", "docker restart", "machineA")
-            .await
-            .unwrap()
-            .is_none());
         let _ = std::fs::remove_file(key);
     }
 
     #[tokio::test]
     async fn accept_without_readable_decision_denies_fail_closed() {
-        let clock = Arc::new(FakeClock::default());
-        let (server, approvals, grants, logs, key) = server_with_fakes(vec![PENDING], clock).await;
-        open_request(&approvals, "a7f2-9c3d").await;
+        let (server, seen, key) = server(vec![
+            PENDING,
+            r#"{"statut":"denied","raison":"no readable decision — denied","code_retour":0}"#,
+        ])
+        .await;
+        let sealed = sealed_state(&server).await;
 
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
         // Accept whose content carries no readable decision — denial, like cancel
         let empty_accept: InputResponses = [(
             FORM_KEY.into(),
@@ -849,16 +708,31 @@ host_key = "ssh-ed25519 AAAA machineA"
             .await
             .expect("round 2");
 
-        assert_eq!(logs.decisions()[0].outcome, DecisionOutcome::Denied);
         assert_eq!(
-            logs.decisions()[0].reason,
-            Some("no readable decision — denied".into())
+            *seen.lock().unwrap(),
+            vec!["/command", "/decision"],
+            "unreadable decision posts a deny"
         );
-        assert!(grants
-            .check("harnessA", "docker restart", "machineA")
+        let _ = std::fs::remove_file(key);
+    }
+
+    #[tokio::test]
+    async fn expired_answer_is_a_visible_refusal() {
+        let (server, seen, key) = server(vec![
+            PENDING,
+            r#"{"statut":"expired","raison":"request expired — resubmit the command","code_retour":6}"#,
+        ])
+        .await;
+        let sealed = sealed_state(&server).await;
+
+        let err = server
+            .route_run(params(), Some(sealed), Some(form_response("approve")))
             .await
-            .unwrap()
-            .is_none());
+            .expect_err("expired answer must refuse");
+
+        assert!(err.message.contains("expired"), "honest text: {err:?}");
+        // no re-submit after a refused decision
+        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/decision"]);
         let _ = std::fs::remove_file(key);
     }
 
@@ -874,107 +748,6 @@ host_key = "ssh-ed25519 AAAA machineA"
     }
 
     #[tokio::test]
-    async fn unpinned_host_refuses_approval_without_grant() {
-        let (url, _seen, key_path) = fake_gateway(vec![PENDING]).await;
-        let key = client::load_key(&key_path).expect("key");
-        // machineA is listed but its pin is empty — the guard must refuse, not sign blank
-        let config = GatewayConfig::from_toml(
-            r#"
-listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "postgres://127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/tmp/agentgate-test.sock"
-
-[[hosts]]
-host = "machineA"
-host_key = ""
-"#,
-        )
-        .expect("config");
-        let approvals = Arc::new(FakeApprovalStore::default());
-        open_request(&approvals, "a7f2-9c3d").await;
-        let grants = Arc::new(FakeGrantStore::default());
-        let logs = Arc::new(FakeLogStore::default());
-        let mut codec_key = [0u8; 32];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut codec_key);
-        let server = AgentGateMcp::new(
-            Gateway::new(url, client::build_client(None).expect("http"), key),
-            config,
-            approvals.clone(),
-            grants.clone(),
-            logs.clone(),
-            RequestStateCodec::try_new(codec_key.to_vec()).expect("codec"),
-            Some("operatorA".into()),
-        );
-
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
-        let err = server
-            .route_run(params(), Some(sealed), Some(form_response("approve")))
-            .await
-            .expect_err("unpinned host must refuse approval");
-
-        assert!(
-            err.message.contains("not pinned"),
-            "visible refusal: {err:?}"
-        );
-        assert!(grants
-            .check("harnessA", "docker restart", "machineA")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(logs.decisions().is_empty(), "refused before any journaling");
-        let _ = std::fs::remove_file(key_path);
-    }
-
-    #[tokio::test]
-    async fn stale_answer_refuses_and_places_no_grant() {
-        let clock = Arc::new(FakeClock::default());
-        let (server, approvals, grants, logs, key) = server_with_fakes(
-            vec![
-                PENDING,
-                r#"{"statut":"executed","sortie":"never","code_retour":0}"#,
-            ],
-            clock.clone(),
-        )
-        .await;
-        open_request(&approvals, "a7f2-9c3d").await;
-
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
-        clock.advance(Duration::from_secs(301));
-        let err = server
-            .route_run(params(), Some(sealed), Some(form_response("approve")))
-            .await
-            .expect_err("stale answer must refuse");
-
-        assert!(
-            err.message.contains("expired"),
-            "honest expiry text: {err:?}"
-        );
-        assert!(grants
-            .check("harnessA", "docker restart", "machineA")
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(logs.decisions()[0].outcome, DecisionOutcome::Expired);
-        let _ = std::fs::remove_file(key);
-    }
-
-    #[tokio::test]
     async fn tampered_request_state_is_rejected() {
         let (server, _seen, key) = server(vec![]).await;
         let err = server
@@ -984,49 +757,33 @@ host_key = ""
                 Some(form_response("approve")),
             )
             .await
-            .expect_err("forged state must not reach the stores");
+            .expect_err("forged state must not reach the gateway");
         assert!(err.message.contains("tampered or unknown request state"));
         let _ = std::fs::remove_file(key);
     }
 
     #[tokio::test]
     async fn missing_operator_identity_refuses_the_answer_round() {
-        let clock = Arc::new(FakeClock::default());
-        let (url, _seen, key_path) = fake_gateway(vec![PENDING]).await;
+        let (url, seen, key_path) = fake_gateway(vec![PENDING]).await;
         let key = client::load_key(&key_path).expect("key");
         let mut codec_key = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut codec_key);
-        let approvals = Arc::new(FakeApprovalStore::with_clock(clock));
-        open_request(&approvals, "a7f2-9c3d").await;
         let server = AgentGateMcp::new(
             Gateway::new(url, client::build_client(None).expect("http"), key),
-            config(),
-            approvals.clone(),
-            Arc::new(FakeGrantStore::default()),
-            Arc::new(FakeLogStore::default()),
             RequestStateCodec::try_new(codec_key.to_vec()).expect("codec"),
             None,
         );
-        let sealed = match server
-            .route_run(params(), None, None)
-            .await
-            .expect("round 1")
-        {
-            CallToolResponse::InputRequired(r) => r.request_state.expect("sealed state"),
-            other => panic!("pending must elicit, got {other:?}"),
-        };
+        let sealed = sealed_state(&server).await;
+
         let err = server
             .route_run(params(), Some(sealed), Some(form_response("approve")))
             .await
             .expect_err("no identity — no approval");
         assert!(err.message.contains("missing operator identity"));
-        assert!(
-            approvals
-                .get("harnessA", "docker restart", "machineA")
-                .await
-                .unwrap()
-                .is_some(),
-            "ask stays open"
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["/command"],
+            "no /decision without an operator"
         );
         let _ = std::fs::remove_file(key_path);
     }

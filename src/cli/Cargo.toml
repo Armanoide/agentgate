@@ -8,15 +8,14 @@ name = "agentgate"
 path = "src/main.rs"
 
 [dependencies]
-engine = { workspace = true }
-db = { path = "../db" }
 gateway = { path = "../gateway" }
 client = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true }
-anyhow = { workspace = true }
 
 [dev-dependencies]
+engine = { workspace = true }
+db = { path = "../db" }
 fakes = { workspace = true }
 async-trait = { workspace = true }
 tokio-postgres = { workspace = true }

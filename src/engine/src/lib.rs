@@ -4,6 +4,7 @@
 
 pub mod classification;
 pub mod config;
+pub mod decisions;
 pub mod error;
 pub mod forbidden;
 pub mod grant;

@@ -1,9 +1,8 @@
-//! The `run` subcommand: submit one command through the gateway.
+//! The `run` subcommand: submit one command through the gateway. Values
+//! resolve flag > env > client config file — the flow itself is unchanged.
 
-use client::{drop_ca_for_http, run as client_run, ClientError, RunArgs};
+use client::{drop_ca_for_http, resolve_client_config, run as client_run, ClientError, RunArgs};
 use std::process::ExitCode;
-
-use super::shared::resolve;
 
 pub async fn run_command(
     commande: String,
@@ -13,18 +12,26 @@ pub async fn run_command(
     agent_key: Option<String>,
     gateway_ca: Option<String>,
 ) -> ExitCode {
-    let Some(gateway) = resolve(gateway, "AGENTGATE_GATEWAY_URL") else {
-        eprintln!("missing gateway URL — pass --gateway or set $AGENTGATE_GATEWAY_URL");
-        return ExitCode::from(2);
+    let config = match resolve_client_config(
+        None,
+        gateway.as_deref(),
+        agent_key.as_deref(),
+        gateway_ca.as_deref(),
+    ) {
+        Ok(config) => config,
+        Err(ClientError::Usage(message)) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+        Err(ClientError::Connexion(message)) => {
+            eprintln!("{message}");
+            return ExitCode::from(9);
+        }
     };
-    let Some(agent_key) = resolve(agent_key, "AGENTGATE_AGENT_KEY") else {
-        eprintln!("missing agent key — pass --agent-key or set $AGENTGATE_AGENT_KEY");
-        return ExitCode::from(2);
-    };
-    let gateway_ca = drop_ca_for_http(&gateway, resolve(gateway_ca, "AGENTGATE_GATEWAY_CA"));
+    let gateway_ca = drop_ca_for_http(&config.gateway_url, config.gateway_ca);
     match client_run(&RunArgs {
-        gateway,
-        agent_key,
+        gateway: config.gateway_url,
+        agent_key: config.agent_key,
         gateway_ca,
         commande,
         cible,

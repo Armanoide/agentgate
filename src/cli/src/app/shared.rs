@@ -1,58 +1,13 @@
-//! Helpers shared by the four subcommands.
+//! Helpers shared by the subcommands.
 
-use cli::ApproveError;
-use std::process::ExitCode;
-
-/// The resolve-scope failure path of approve/deny, in one place: the honest
-/// message on stderr and its exit code — `refused:` for a refusal, including
-/// the expired and host-key-changed ones, the backend text otherwise.
-pub fn report(error: ApproveError) -> ExitCode {
-    eprintln!(
-        "{}",
-        match &error {
-            ApproveError::Refused(reason) => format!("refused: {reason}"),
-            other => other.message(),
-        }
-    );
-    ExitCode::from(error.exit_code())
-}
-
-/// The host key pinned in config for `host` — the caller re-checks the stored
-/// request against it. Empty when the host is not pinned.
-pub fn current_pin(config: &engine::config::GatewayConfig, host: &str) -> String {
-    config
-        .hosts
-        .iter()
-        .find(|h| h.host == host)
-        .map(|h| h.host_key.clone())
-        .unwrap_or_default()
-}
-
-/// Build once, report honestly — a config failure is not an approval success.
-pub fn build_store<T: ?Sized>(
-    config: &engine::config::GatewayConfig,
-    build: impl Fn(&engine::config::GatewayConfig) -> Result<Box<T>, engine::error::CoreError>,
-) -> Option<Box<T>> {
-    match build(config) {
-        Ok(store) => Some(store),
-        Err(error) => {
-            eprintln!("config error: {error}");
-            None
-        }
-    }
-}
-
-/// Flag wins; the env var is the next source; an empty value is missing.
-pub fn resolve(flag: Option<String>, env: &str) -> Option<String> {
-    flag.or_else(|| std::env::var(env).ok())
-        .filter(|value| !value.trim().is_empty())
-}
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Where the gateway daemon reads its config — the staging compose mount.
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/agentgate/gateway.toml";
 
 /// Flag wins; then $AGENTGATE_CONFIG; then the default mount. An empty
-/// value is missing and falls through.
+/// value is missing and falls through. Serve-only — clients resolve their
+/// own config through `client::resolve_client_config`.
 pub fn resolve_config(flag: Option<&str>) -> String {
     resolve_config_from(flag, std::env::var("AGENTGATE_CONFIG").ok().as_deref())
 }
@@ -74,6 +29,15 @@ pub fn decided_by() -> Option<String> {
             None
         }
     }
+}
+
+/// Unix seconds for the signed decision body — the gateway's freshness window
+/// judges it.
+pub fn now_ts() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -107,5 +71,11 @@ mod tests {
             resolve_config_from(None, None),
             "/etc/agentgate/gateway.toml"
         );
+    }
+
+    #[test]
+    fn now_ts_is_a_plausible_epoch() {
+        // 2024-01-01 — anything older means the clock read failed
+        assert!(now_ts() > 1_700_000_000);
     }
 }

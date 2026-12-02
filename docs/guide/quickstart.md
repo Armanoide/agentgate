@@ -94,6 +94,7 @@ agentgate run "df -h" machineA \
 - `--gateway` may come from `$AGENTGATE_GATEWAY_URL`; `--agent-key` from `$AGENTGATE_AGENT_KEY`; `--gateway-ca` from `$AGENTGATE_GATEWAY_CA` (applies to https:// URLs only; omit it to trust system roots).
 - `--user` selects the target Unix user (default `agent`).
 - The agent key must be owner-only (`chmod 600`) and Ed25519 — the client refuses anything else.
+- Every value also resolves from a **client config file** (`gateway_url`, `agent_key`, optional `gateway_ca`): pass `--config <path>` on `approve`/`deny`, or set `$AGENTGATE_CONFIG`, or drop an `agentgate.toml` in `~/.config/` (Windows: `%APPDATA%`). Precedence per value: flag > env > file; a missing file is fine. This file is the client's own — never the gateway's `gateway.toml`.
 
 ## Approval flow
 
@@ -103,7 +104,7 @@ An L2/L3 command without a valid grant returns `pending` and the client blocks:
 [waiting approval a7f2-9c3d]
 ```
 
-The client polls `/status` until the operator resolves. From a terminal on the gateway machine:
+The client polls `/status` until the operator resolves. From any terminal that can reach the gateway:
 
 ```sh
 agentgate approve a7f2-9c3d
@@ -113,7 +114,7 @@ agentgate deny a7f2-9c3d --reason "not today"
 
 Approval places a **grant** for (agent, family, host) with a 2-hour TTL and journals the decision under `$USER`; the waiting client then re-submits the command and it executes. Denial journals the refusal with your reason and the client exits 6. If nobody answers, the request expires after 5 minutes and the client exits 7 — resubmit to ask again.
 
-`approve` / `deny` also accept the explicit scope form: `agentgate approve <agent> <family> <host>`.
+`approve` / `deny` POST `/decision` with the request id — the gateway resolves the id to its scope, guards the host pin and runs the flow. The CLI never opens Redis or Postgres and never reads `gateway.toml`; it needs only the client config (URL + key, see above). The request id is the only accepted form — the legacy `<agent> <family> <host>` scope arguments are gone.
 
 ## Install (agentgate-mcp)
 
@@ -147,7 +148,6 @@ Enrollment is machine-local in the global opencode config (`~/.config/opencode/o
         "AGENTGATE_GATEWAY_URL": "https://<your-gateway-host>:8443",
         "AGENTGATE_AGENT_KEY": "<path/to/agent-key>",
         "AGENTGATE_GATEWAY_CA": "<path/to/gateway-ca>",
-        "AGENTGATE_CONFIG": "<path/to/gateway.toml>",
         "USER": "<operator>"
       }
     }
@@ -157,9 +157,9 @@ Enrollment is machine-local in the global opencode config (`~/.config/opencode/o
 
 The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — the gateway trusts whatever the operator stamps in it.
 
-The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without the first two, exits with code 2. `AGENTGATE_CONFIG` selects the gateway config (default `/etc/agentgate/gateway.toml`).
+The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without the first two, exits with code 2. Those values also fall back to the client config file (`$AGENTGATE_CONFIG` or `~/.config/agentgate.toml`) — the gateway's `gateway.toml` is never read by the MCP.
 
-The key (`AGENTGATE_AGENT_KEY`) must be owner-only and Ed25519 — the client refuses anything else. The server is a thin façade: classification, grants, journal and enforcement stay gateway-side. An approval decided in the form is written through the same CLI approve/deny path (grant, journal, hash chain) — the TTL is the same 5 minutes as the CLI flow.
+The key (`AGENTGATE_AGENT_KEY`) must be owner-only and Ed25519 — the client refuses anything else. The server is a thin façade: classification, grants, journal and enforcement stay gateway-side. An approval decided in the form is POSTed to the gateway's `/decision` endpoint — the same guarded flow as the CLI (grant, journal, hash chain, host-pin guard) — the TTL is the same 5 minutes as the CLI flow.
 
 ## Exit codes
 

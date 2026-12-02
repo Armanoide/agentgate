@@ -2,7 +2,9 @@
 //! classify → policy → fakes → redact → journal → respond. Classification,
 //! policy and redaction stay pure in core; only wiring lives here.
 
-use crate::auth::{authenticate, RegisteredKey};
+use crate::auth::{
+    authenticate, RegisteredKey, AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE,
+};
 use axum::{
     body::Bytes,
     extract::State,
@@ -13,6 +15,7 @@ use axum::{
 };
 use engine::classification::{classify, Classification};
 use engine::config::GatewayConfig;
+use engine::decisions::{run_approve, run_deny, ApproveArgs, ApproveError, DenyArgs};
 use engine::error::CoreError;
 use engine::model::{
     ApprovalRequest, Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord,
@@ -24,6 +27,7 @@ use engine::ports::{
 };
 use engine::redact::redact_secrets;
 use engine::request::REQUEST_TTL;
+use engine::wire::{DecisionKind, DecisionRequest, DecisionResponse};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -111,20 +115,32 @@ fn new_request_id() -> String {
 /// only by bad luck, and an id that resolves to another scope must never stand.
 const ID_COLLISION_RETRIES: u8 = 5;
 
-/// The signed-body gate both endpoints run before touching a store: signature,
-/// body, freshness window. An `Err` is the honest response, already built.
+/// The signed-body freshness window — one clock check shared by every
+/// endpoint, so `/status` and `/decision` behave exactly like `/command`.
+fn fresh_enough(signed_ts: u64) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    now.abs_diff(signed_ts) <= AUTH_TIMESTAMP_WINDOW
+}
+
+/// The signed-body gate both agent endpoints run before touching a store:
+/// signature (under the endpoint's own namespace), body, freshness window.
+/// An `Err` is the honest response, already built.
 // shortcut: axum's Response is 128 bytes by design — box the Err if this gate grows
 #[allow(clippy::result_large_err)]
 fn authenticate_request(
     state: &AppState,
     headers: &HeaderMap,
     body: &[u8],
+    namespace: &str,
 ) -> Result<(String, CommandRequest), Response> {
     let signature_header = headers
         .get("X-Agent-Signature")
         .and_then(|value| value.to_str().ok());
 
-    let agent = match authenticate(&state.keys, body, signature_header) {
+    let agent = match authenticate(&state.keys, body, signature_header, namespace) {
         Ok(agent) => agent,
         Err(reason) => {
             // No truthful identity — the request is not journaled.
@@ -163,11 +179,7 @@ fn authenticate_request(
             ExitCode::Refused.code(),
         ));
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if now.abs_diff(signed_ts) > AUTH_TIMESTAMP_WINDOW {
+    if !fresh_enough(signed_ts) {
         return Err(json_response(
             "refused",
             None,
@@ -178,12 +190,190 @@ fn authenticate_request(
     Ok((agent, req))
 }
 
+/// The `/decision` gate: signature under DECISION_NAMESPACE (a `/command`
+/// capture must not replay here) + body + the same freshness window.
+#[allow(clippy::result_large_err)]
+fn authenticate_decision_request(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<(String, DecisionRequest), Response> {
+    let signature_header = headers
+        .get("X-Agent-Signature")
+        .and_then(|value| value.to_str().ok());
+
+    let agent = match authenticate(&state.keys, body, signature_header, DECISION_NAMESPACE) {
+        Ok(agent) => agent,
+        Err(reason) => {
+            tracing::warn!(reason, "decision signature auth refused");
+            return Err(decision_response(
+                "refused",
+                Some(reason),
+                ExitCode::Refused.code(),
+            ));
+        }
+    };
+
+    let req: DecisionRequest = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(_) => {
+            return Err(decision_response(
+                "refused",
+                Some("malformed request body".into()),
+                ExitCode::Refused.code(),
+            ));
+        }
+    };
+
+    if !fresh_enough(req.ts) {
+        return Err(decision_response(
+            "refused",
+            Some("stale timestamp".into()),
+            ExitCode::Refused.code(),
+        ));
+    }
+    Ok((agent, req))
+}
+
+/// The `/decision` envelope — `statut` is granted/denied/expired/refused.
+fn decision_response(statut: &str, raison: Option<String>, code_retour: i32) -> Response {
+    Json(DecisionResponse {
+        statut: statut.to_string(),
+        raison,
+        code_retour,
+    })
+    .into_response()
+}
+
+/// `POST /decision` — the operator's round-2 answer, central: the gateway
+/// resolves the id to its scope, guards the pin and runs the engine's
+/// approve/deny flow. Clients never touch the stores.
+async fn decide_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (_agent, req) = match authenticate_decision_request(&state, &headers, &body) {
+        Ok(authenticated) => authenticated,
+        Err(response) => return response,
+    };
+
+    // Resolve the id to its scope — an unknown or dead id resolves to nothing.
+    let (agent, family, host) = match state.requests.mapping_get(&req.id).await {
+        Ok(Some(scope)) => scope,
+        Ok(None) => {
+            return decision_response(
+                "refused",
+                Some("unknown request id — no open request".into()),
+                ExitCode::Refused.code(),
+            )
+        }
+        Err(e) => return decision_response("refused", Some(e.to_string()), 9),
+    };
+
+    // Re-read the open request — the guard inside run_approve/run_deny judges
+    // expiry and the host pin against it; here only its presence is checked.
+    match state.requests.get(&agent, &family, &host).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return decision_response(
+                "refused",
+                Some("no open request".into()),
+                ExitCode::Refused.code(),
+            )
+        }
+        Err(e) => return decision_response("refused", Some(e.to_string()), 9),
+    }
+
+    let current_pin = pinned_host_key(&state.config.hosts, &host).unwrap_or("");
+    if current_pin.is_empty() {
+        return decision_response(
+            "refused",
+            Some(format!("host {host} not pinned in config — refusing")),
+            ExitCode::Refused.code(),
+        );
+    }
+
+    match req.decision {
+        DecisionKind::Approve => {
+            let args = ApproveArgs {
+                agent,
+                family,
+                host,
+            };
+            match run_approve(
+                &*state.requests,
+                &*state.grants,
+                &*state.logs,
+                &args,
+                current_pin,
+                &req.decided_by,
+            )
+            .await
+            {
+                Ok(()) => decision_response("granted", None, 0),
+                Err(error) => decision_failure(error),
+            }
+        }
+        DecisionKind::Deny => {
+            let Some(reason) = req.reason.clone() else {
+                return decision_response(
+                    "refused",
+                    Some("deny requires a reason".into()),
+                    ExitCode::Refused.code(),
+                );
+            };
+            let args = DenyArgs {
+                agent,
+                family,
+                host,
+                reason,
+            };
+            match run_deny(
+                &*state.requests,
+                &*state.logs,
+                &args,
+                current_pin,
+                &req.decided_by,
+            )
+            .await
+            {
+                // the envelope carries the motif, not run_deny's echo line
+                Ok(_) => decision_response("denied", req.reason, 0),
+                Err(error) => decision_failure(error),
+            }
+        }
+    }
+}
+
+/// Honest mapping of the engine's refusal to a statut: the two guard-stale
+/// reasons are expiry-shaped ("expired"), anything else stays "refused".
+fn decision_failure(error: ApproveError) -> Response {
+    match &error {
+        ApproveError::Refused(reason) => {
+            let statut = matches!(
+                *reason,
+                "request expired — resubmit the command"
+                    | "host key changed since the request — re-approve"
+            );
+            decision_response(
+                if statut { "expired" } else { "refused" },
+                Some(error.message()),
+                ExitCode::Refused.code(),
+            )
+        }
+        ApproveError::Usage(_) | ApproveError::Store(_) => {
+            decision_response("refused", Some(error.message()), error.exit_code() as i32)
+        }
+    }
+}
+
 async fn submit_command(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let (agent, req) = match authenticate_request(&state, &headers, &body) {
+    let (agent, req) = match authenticate_request(&state, &headers, &body, AUTH_NAMESPACE) {
         Ok(authenticated) => authenticated,
         Err(response) => return response,
     };
@@ -401,11 +591,12 @@ async fn submit_command(
     }
 }
 
-/// `POST /status` — the client's approval poll. Same signed body and auth as
-/// `/command`, read-only: granted (grant present) > pending (open request) >
-/// expired (open but lapsed) > declined (nothing open). Nothing is journaled.
+/// `POST /status` — the client's approval poll. Same signed body shape as
+/// `/command` but its own namespace (no cross-endpoint replay), read-only:
+/// granted (grant present) > pending (open request) > expired (open but
+/// lapsed) > declined (nothing open). Nothing is journaled.
 async fn get_status(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let (agent, req) = match authenticate_request(&state, &headers, &body) {
+    let (agent, req) = match authenticate_request(&state, &headers, &body, STATUS_NAMESPACE) {
         Ok(authenticated) => authenticated,
         Err(response) => return response,
     };
@@ -672,5 +863,6 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/command", post(submit_command))
         .route("/status", post(get_status))
+        .route("/decision", post(decide_request))
         .with_state(state)
 }

@@ -8,8 +8,10 @@ use engine::error::CoreError;
 use ssh_key::{PublicKey, SshSig};
 
 /// Namespace agents sign under — fixed by the contract, never configurable;
-/// re-exported so tests and the client share the wire contract.
-pub use engine::wire::AUTH_NAMESPACE;
+/// re-exported so tests and the client share the wire contract. Each endpoint
+/// verifies under its own namespace — a captured `/command` signature must
+/// never replay onto `/status` or `/decision`.
+pub use engine::wire::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
 
 /// One registered agent: its OpenSSH public key and the name to report.
 #[derive(Clone, Debug)]
@@ -37,13 +39,14 @@ pub fn parse_registered_keys(config: &GatewayConfig) -> Result<Vec<RegisteredKey
         .collect()
 }
 
-/// Verify a base64(PEM) SSH signature over the raw request body. Returns the
-/// authenticated agent name; `Err(reason)` is a refusal reason, never an
-/// identity.
+/// Verify a base64(PEM) SSH signature over the raw request body under the
+/// endpoint's namespace. Returns the authenticated agent name; `Err(reason)`
+/// is a refusal reason, never an identity.
 pub fn authenticate(
     keys: &[RegisteredKey],
     raw_body: &[u8],
     header: Option<&str>,
+    namespace: &str,
 ) -> Result<String, String> {
     let header = header.ok_or("missing signature header")?;
     let pem = BASE64
@@ -56,7 +59,7 @@ pub fn authenticate(
     for registered in keys {
         if registered
             .key
-            .verify(AUTH_NAMESPACE, raw_body, &signature)
+            .verify(namespace, raw_body, &signature)
             .is_ok()
         {
             return Ok(registered.name.clone());
@@ -125,7 +128,8 @@ public_key = "{public_key}"
         let keys = parse_registered_keys(&config).unwrap();
         let body = br#"{"commande":"df -h"}"#;
         let header = sign(&key, body, AUTH_NAMESPACE);
-        let agent = authenticate(&keys, body, Some(&header)).expect("valid signature");
+        let agent =
+            authenticate(&keys, body, Some(&header), AUTH_NAMESPACE).expect("valid signature");
         assert_eq!(agent, "harnessA");
     }
 
@@ -138,7 +142,8 @@ public_key = "{public_key}"
         let body = br#"{"commande":"df -h"}"#;
         // signed by a different key than the registered one
         let header = sign(&other_key, body, AUTH_NAMESPACE);
-        let err = authenticate(&keys, body, Some(&header)).expect_err("bad signature must fail");
+        let err = authenticate(&keys, body, Some(&header), AUTH_NAMESPACE)
+            .expect_err("bad signature must fail");
         assert!(err.contains("unknown key or invalid signature"), "{err}");
     }
 
@@ -148,7 +153,7 @@ public_key = "{public_key}"
         let config = agent_config("harnessA", &public);
         let keys = parse_registered_keys(&config).unwrap();
         let header = sign(&key, b"the real body", AUTH_NAMESPACE);
-        let err = authenticate(&keys, b"tampered body", Some(&header))
+        let err = authenticate(&keys, b"tampered body", Some(&header), AUTH_NAMESPACE)
             .expect_err("body mismatch must fail");
         assert!(!err.is_empty());
     }
@@ -160,24 +165,31 @@ public_key = "{public_key}"
         let keys = parse_registered_keys(&config).unwrap();
         let body = b"body";
         let header = sign(&key, body, "some-other-namespace");
-        let err = authenticate(&keys, body, Some(&header)).expect_err("wrong namespace");
+        let err =
+            authenticate(&keys, body, Some(&header), AUTH_NAMESPACE).expect_err("wrong namespace");
         assert!(!err.is_empty());
     }
 
     #[test]
     fn missing_header_is_refused() {
         let keys = vec![];
-        let err = authenticate(&keys, b"body", None).expect_err("missing header");
+        let err = authenticate(&keys, b"body", None, AUTH_NAMESPACE).expect_err("missing header");
         assert!(err.contains("missing signature header"), "{err}");
     }
 
     #[test]
     fn malformed_base64_and_malformed_pem_are_refused() {
         let keys = vec![];
-        let err = authenticate(&keys, b"body", Some("!!! not base64 !!!")).expect_err("bad base64");
+        let err = authenticate(&keys, b"body", Some("!!! not base64 !!!"), AUTH_NAMESPACE)
+            .expect_err("bad base64");
         assert!(err.contains("malformed signature header"), "{err}");
-        let err =
-            authenticate(&keys, b"body", Some(&BASE64.encode("not a pem"))).expect_err("bad pem");
+        let err = authenticate(
+            &keys,
+            b"body",
+            Some(&BASE64.encode("not a pem")),
+            AUTH_NAMESPACE,
+        )
+        .expect_err("bad pem");
         assert!(err.contains("malformed signature"), "{err}");
     }
 }

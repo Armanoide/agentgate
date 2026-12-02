@@ -17,7 +17,7 @@ use fakes::{
     FakeSignerClient, FakeTargetExecutor, SystemClock,
 };
 use gateway::api::{router, AppState};
-use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
+use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, STATUS_NAMESPACE};
 use rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use std::sync::Arc;
@@ -38,6 +38,14 @@ fn keypair() -> KeyPair {
 fn sign(key: &PrivateKey, body: &[u8]) -> String {
     let sig = key
         .sign(AUTH_NAMESPACE, HashAlg::Sha256, body)
+        .expect("sign");
+    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
+}
+
+/// `/status` carries its own namespace — a `/command` capture must not replay.
+fn sign_status(key: &PrivateKey, body: &[u8]) -> String {
+    let sig = key
+        .sign(STATUS_NAMESPACE, HashAlg::Sha256, body)
         .expect("sign");
     BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
 }
@@ -1259,7 +1267,7 @@ async fn status_granted_when_grant_present() {
         .await
         .expect("grant");
     let body = request_body("cat /etc/passwd", "machineA", "agent");
-    let sig = sign(&pair.key, body.as_bytes());
+    let sig = sign_status(&pair.key, body.as_bytes());
 
     let (status, json) = post_status(&harness, &body, Some(&sig)).await;
 
@@ -1274,11 +1282,12 @@ async fn status_pending_when_request_open() {
     let harness = harness(config);
     let body = request_body("cat /etc/passwd", "machineA", "agent");
     let sig = sign(&pair.key, body.as_bytes());
+    let status_sig = sign_status(&pair.key, body.as_bytes());
 
     let (_, pending) = post(&harness, &body, Some(&sig)).await;
     assert_eq!(pending["statut"], "pending");
 
-    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    let (status, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["statut"], "pending");
 }
@@ -1296,7 +1305,8 @@ async fn status_expired_when_request_window_lapsed() {
     assert_eq!(pending["statut"], "pending");
 
     clock.advance(Duration::from_secs(301));
-    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    let status_sig = sign_status(&pair.key, body.as_bytes());
+    let (status, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["statut"], "expired");
 }
@@ -1307,7 +1317,7 @@ async fn status_declined_when_nothing_open() {
     let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
     let harness = harness(config);
     let body = request_body("cat /etc/passwd", "machineA", "agent");
-    let sig = sign(&pair.key, body.as_bytes());
+    let sig = sign_status(&pair.key, body.as_bytes());
 
     let (status, json) = post_status(&harness, &body, Some(&sig)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1351,18 +1361,20 @@ async fn status_declined_after_resolution_not_double_resolvable() {
         .expect("mapping delete");
 
     // /status now answers granted (the poll's release), and the id is dead
-    let (_, json) = post_status(&harness, &body, Some(&sig)).await;
+    let status_sig = sign_status(&pair.key, body.as_bytes());
+    let (_, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(json["statut"], "granted");
     assert_eq!(harness.requests.mapping_get(&id).await.expect("get"), None);
 
     // after the grant lapses too, nothing re-resolves — declined, honestly
     clock.advance(Duration::from_secs(3601));
-    let (_, json) = post_status(&harness, &body, Some(&sig)).await;
+    let status_sig = sign_status(&pair.key, body.as_bytes());
+    let (_, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(json["statut"], "declined");
 }
 
 #[tokio::test]
-async fn status_requires_the_same_signature_as_command() {
+async fn status_refuses_missing_header_wrong_key_and_command_namespace() {
     let pair = keypair();
     let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
     let harness = harness(config);
@@ -1374,9 +1386,19 @@ async fn status_requires_the_same_signature_as_command() {
     assert_eq!(json["code_retour"], 6);
 
     let other = keypair();
-    let sig = sign(&other.key, body.as_bytes());
+    let sig = sign_status(&other.key, body.as_bytes());
     let (_, json) = post_status(&harness, &body, Some(&sig)).await;
     assert_eq!(json["statut"], "refused");
+
+    // a captured /command body+signature must not replay onto /status
+    let command_sig = sign(&pair.key, body.as_bytes());
+    let (_, json) = post_status(&harness, &body, Some(&command_sig)).await;
+    assert_eq!(json["statut"], "refused", "namespace mismatch is refused");
+
+    // and the same body under STATUS_NAMESPACE works
+    let status_sig = sign_status(&pair.key, body.as_bytes());
+    let (_, json) = post_status(&harness, &body, Some(&status_sig)).await;
+    assert_eq!(json["statut"], "declined");
 }
 
 #[tokio::test]
@@ -1403,7 +1425,8 @@ async fn status_granted_wins_when_grant_and_open_request_coexist() {
         .await
         .expect("grant");
 
-    let (status, json) = post_status(&harness, &body, Some(&sig)).await;
+    let status_sig = sign_status(&pair.key, body.as_bytes());
+    let (status, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["statut"], "granted", "grant outranks the open request");
     assert!(

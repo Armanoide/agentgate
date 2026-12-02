@@ -11,7 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::error::ClientError;
 use crate::signing::signature_header;
 use engine::model::ExitCode;
-use engine::wire::{CommandResponse, SignedBody};
+use engine::wire::{
+    CommandResponse, DecisionRequest, DecisionResponse, SignedBody, AUTH_NAMESPACE,
+    DECISION_NAMESPACE, STATUS_NAMESPACE,
+};
 
 /// Everything the client needs for one submission.
 pub struct RunArgs {
@@ -110,8 +113,13 @@ pub fn drop_ca_for_http(gateway: &str, ca: Option<String>) -> Option<String> {
 }
 
 /// Fresh signed body for one POST — every attempt carries its own `ts`, so
-/// a long wait never replays a stale timestamp.
-fn signed_body(key: &PrivateKey, args: &RunArgs) -> Result<(Vec<u8>, String), ClientError> {
+/// a long wait never replays a stale timestamp. Each endpoint signs under its
+/// own namespace — the gateway verifies the same one.
+fn signed_body(
+    key: &PrivateKey,
+    args: &RunArgs,
+    namespace: &str,
+) -> Result<(Vec<u8>, String), ClientError> {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| ClientError::Connexion(format!("cannot read system clock: {e}")))?
@@ -123,7 +131,7 @@ fn signed_body(key: &PrivateKey, args: &RunArgs) -> Result<(Vec<u8>, String), Cl
         ts,
     })
     .map_err(|e| ClientError::Connexion(format!("cannot encode request body: {e}")))?;
-    let header = signature_header(key, &body)?;
+    let header = signature_header(key, &body, namespace)?;
     Ok((body, header))
 }
 
@@ -133,7 +141,7 @@ pub async fn post_command(
     args: &RunArgs,
     key: &PrivateKey,
 ) -> Result<CommandResponse, ClientError> {
-    let (body, header) = signed_body(key, args)?;
+    let (body, header) = signed_body(key, args, AUTH_NAMESPACE)?;
     let resp = client
         .post(format!("{}/command", args.gateway))
         .header("content-type", "application/json")
@@ -152,13 +160,14 @@ pub async fn post_command(
     })
 }
 
-/// One `/status` poll — same signed body shape as `/command`, fresh `ts`.
+/// One `/status` poll — same signed body shape as `/command`, its own
+/// namespace, fresh `ts`.
 async fn poll_status(
     client: &reqwest::Client,
     args: &RunArgs,
     key: &PrivateKey,
 ) -> Result<String, ClientError> {
-    let (body, header) = signed_body(key, args)?;
+    let (body, header) = signed_body(key, args, STATUS_NAMESPACE)?;
     let resp = client
         .post(format!("{}/status", args.gateway))
         .header("content-type", "application/json")
@@ -176,6 +185,36 @@ async fn poll_status(
         ClientError::Connexion(format!("unparseable status response ({status}): {e}"))
     })?;
     Ok(parsed.statut)
+}
+
+/// POST `/decision` with a caller-built body — the operator's round-2 answer.
+/// Signs the body exactly as given (its `ts` is the caller's), POSTs once,
+/// parses the envelope. Never re-posts: the caller's flow decides.
+pub async fn post_decision(
+    client: &reqwest::Client,
+    gateway: &str,
+    key: &PrivateKey,
+    body: &DecisionRequest,
+) -> Result<DecisionResponse, ClientError> {
+    let raw = serde_json::to_vec(body)
+        .map_err(|e| ClientError::Usage(format!("cannot encode decision body: {e}")))?;
+    let header = signature_header(key, &raw, DECISION_NAMESPACE)?;
+    let resp = client
+        .post(format!("{gateway}/decision"))
+        .header("content-type", "application/json")
+        .header("X-Agent-Signature", header)
+        .body(raw)
+        .send()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("decision request failed: {e}")))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("cannot read decision response: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| {
+        ClientError::Connexion(format!("unparseable decision response ({status}): {e}"))
+    })
 }
 
 /// Poll until the operator resolves. The gateway answers `expired` when the
@@ -266,6 +305,7 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::wire::DecisionKind;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, Mutex};
 
@@ -513,6 +553,31 @@ mod tests {
         let code = run(&args).await.expect("expired resolves the wait");
         assert_eq!(code, 7);
         assert_eq!(*seen.lock().unwrap(), vec!["/command", "/status"]);
+        let _ = std::fs::remove_file(key_path);
+    }
+
+    #[tokio::test]
+    async fn post_decision_signs_and_posts_the_callers_body_once() {
+        let (gateway, seen, key_path) =
+            fake_gateway(vec![r#"{"statut":"granted","code_retour":0}"#]).await;
+        let key = load_key(&key_path).expect("real key");
+        let client = build_client(None).expect("http client");
+        let req = DecisionRequest {
+            id: "a7f2-9c3d".into(),
+            decision: DecisionKind::Approve,
+            decided_by: "operatorA".into(),
+            reason: None,
+            ts: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        };
+        let resp = post_decision(&client, &gateway, &key, &req)
+            .await
+            .expect("decision posted");
+        assert_eq!(resp.statut, "granted");
+        assert_eq!(resp.code_retour, 0);
+        assert_eq!(*seen.lock().unwrap(), vec!["/decision"], "posted once");
         let _ = std::fs::remove_file(key_path);
     }
 

@@ -1,6 +1,8 @@
-//! The agent→gateway wire contract: the signing namespace and the signed body.
+//! The agent→gateway wire contract: the signing namespaces and the signed bodies.
 
 pub const AUTH_NAMESPACE: &str = "agentgate-auth";
+pub const STATUS_NAMESPACE: &str = "agentgate-status";
+pub const DECISION_NAMESPACE: &str = "agentgate-decision";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignedBody {
@@ -20,4 +22,85 @@ pub struct CommandResponse {
     pub raison: Option<String>,
     pub id: Option<String>,
     pub code_retour: i32,
+}
+
+/// The operator's round-2 decision — lowercase on the wire; an unknown value
+/// is a parse error, never a silent default (fail-closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecisionKind {
+    Approve,
+    Deny,
+}
+
+/// `POST /decision` body — the request id is the only scope form; the
+/// gateway resolves it against the open request, the client never does.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DecisionRequest {
+    pub id: String,
+    pub decision: DecisionKind,
+    pub decided_by: String,
+    pub reason: Option<String>,
+    /// Unix seconds embedded in the signed body — same freshness proof as `/command`.
+    pub ts: u64,
+}
+
+/// The gateway's answer to `/decision` — `statut` is granted/denied/expired/
+/// refused; `code_retour` is required: a malformed envelope must not parse as 0.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DecisionResponse {
+    pub statut: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raison: Option<String>,
+    pub code_retour: i32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_kind_is_lowercase_on_the_wire() {
+        assert_eq!(
+            serde_json::to_string(&DecisionKind::Approve).unwrap(),
+            "\"approve\""
+        );
+        assert_eq!(
+            serde_json::to_string(&DecisionKind::Deny).unwrap(),
+            "\"deny\""
+        );
+    }
+
+    #[test]
+    fn unknown_decision_kind_fails_closed() {
+        let err = serde_json::from_str::<DecisionRequest>(
+            r#"{"id":"a7f2-9c3d","decision":"maybe","decided_by":"ops","ts":1}"#,
+        )
+        .expect_err("unknown decision must not parse");
+        let _ = err;
+    }
+
+    #[test]
+    fn decision_request_roundtrip_without_reason() {
+        let json = r#"{"id":"a7f2-9c3d","decision":"approve","decided_by":"ops","ts":1750000000}"#;
+        let parsed: DecisionRequest = serde_json::from_str(json).expect("valid body");
+        assert_eq!(parsed.id, "a7f2-9c3d");
+        assert_eq!(parsed.decision, DecisionKind::Approve);
+        assert_eq!(parsed.reason, None);
+    }
+
+    #[test]
+    fn decision_response_shape_carries_statut_and_code_only_when_no_raison() {
+        let encoded = serde_json::to_string(&DecisionResponse {
+            statut: "granted".into(),
+            raison: None,
+            code_retour: 0,
+        })
+        .expect("serializes");
+        assert_eq!(encoded, r#"{"statut":"granted","code_retour":0}"#);
+        let parsed: DecisionResponse =
+            serde_json::from_str(r#"{"statut":"expired","raison":"gone","code_retour":6}"#)
+                .expect("valid envelope");
+        assert_eq!(parsed.raison.as_deref(), Some("gone"));
+    }
 }

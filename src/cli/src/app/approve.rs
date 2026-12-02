@@ -1,74 +1,79 @@
-//! The `approve` subcommand: grant + journaled approval (human fallback).
-//! One positional is a request id resolved through the mapping, three are
-//! the legacy exact scope.
+//! The `approve` subcommand: POST `/decision` with the request id — the
+//! gateway resolves the scope, guards the pin and places the grant. The CLI
+//! never reads the stores; the legacy 3-positional scope form is dropped.
 
-use cli::{load_config, resolve_scope, run_approve, ApproveArgs, ApproveError};
-use db::{build_approval_store, build_grant_store, build_log_store};
-use engine::grant::DEFAULT_GRANT_TTL;
+use client::{
+    build_client, drop_ca_for_http, load_key, post_decision, resolve_client_config, ClientError,
+    DecisionKind, DecisionRequest, DecisionResponse,
+};
 use std::process::ExitCode;
 
-use super::shared::{build_store, current_pin, decided_by, report, resolve_config};
+use super::shared::{decided_by, now_ts};
 
-pub async fn approve(targets: Vec<String>, config: Option<String>) -> ExitCode {
-    let path = resolve_config(config.as_deref());
+pub async fn approve(id: String, config: Option<String>) -> ExitCode {
     let Some(decided_by) = decided_by() else {
         return ExitCode::from(2);
     };
-    let config = match load_config(&path) {
+    if id.trim().is_empty() {
+        eprintln!("missing request id — usage: agentgate approve <request-id>");
+        return ExitCode::from(2);
+    }
+    let config = match resolve_client_config(config.as_deref(), None, None, None) {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("{}", error.message());
-            return ExitCode::from(error.exit_code());
+            eprintln!("{error}");
+            return ExitCode::from(2);
         }
     };
-    let Some(approvals) = build_store(&config, build_approval_store) else {
-        return ExitCode::from(9);
-    };
-    let Some(logs) = build_store(&config, build_log_store) else {
-        return ExitCode::from(9);
-    };
-    let Some(grants) = build_store(&config, build_grant_store) else {
-        return ExitCode::from(9);
-    };
-    // Resolve the target once here (the pin check needs the host) — run_approve
-    // re-reads the request itself and closes both it and its mapping.
-    let (_, agent, family, host) = match resolve_scope(&*approvals, "approve", &targets).await {
-        Ok(scope) => scope,
-        Err(error) => return report(error),
-    };
-    let pin = current_pin(&config, &host);
-    if pin.is_empty() {
-        eprintln!("host {host} not pinned in config — refusing approval");
-        return ExitCode::from(6);
-    }
-    let args = ApproveArgs {
-        agent,
-        family,
-        host,
-    };
-    match run_approve(&*approvals, &*grants, &*logs, &args, &pin, &decided_by).await {
-        Ok(()) => {
-            println!(
-                "approved: grant placed (TTL {} h) for ({}, {}, {})",
-                DEFAULT_GRANT_TTL.as_secs() / 3600,
-                args.agent,
-                args.family,
-                args.host
-            );
-            ExitCode::SUCCESS
+    let ca = drop_ca_for_http(&config.gateway_url, config.gateway_ca);
+    let key = match load_key(std::path::Path::new(&config.agent_key)) {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
         }
-        Err(ApproveError::Refused(reason)) => {
-            eprintln!("refused: {reason}");
-            ExitCode::from(6)
+    };
+    let http = match build_client(ca.as_deref()) {
+        Ok(http) => http,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(9);
         }
-        Err(ApproveError::Usage(reason)) => {
-            eprintln!("{reason}");
+    };
+    let request = DecisionRequest {
+        id,
+        decision: DecisionKind::Approve,
+        decided_by,
+        reason: None,
+        ts: now_ts(),
+    };
+    match post_decision(&http, &config.gateway_url, &key, &request).await {
+        Ok(response) => match_outcome(&response),
+        Err(ClientError::Usage(message)) => {
+            eprintln!("{message}");
             ExitCode::from(2)
         }
-        Err(ApproveError::Store(e)) => {
-            eprintln!(
-                "approve failed: {e} — the grant may already be placed; check Redis/Postgres before re-running"
-            );
+        Err(ClientError::Connexion(message)) => {
+            eprintln!("{message}");
+            ExitCode::from(9)
+        }
+    }
+}
+
+/// The gateway's honest answer, mapped to exit codes: granted is the only
+/// success; expired and refused both exit 6 with the reason on stderr.
+fn match_outcome(response: &DecisionResponse) -> ExitCode {
+    match response.statut.as_str() {
+        "granted" => {
+            println!("approved");
+            ExitCode::SUCCESS
+        }
+        "expired" | "refused" => {
+            eprintln!("refused: {}", response.raison.clone().unwrap_or_default());
+            ExitCode::from(6)
+        }
+        other => {
+            eprintln!("unexpected gateway statut: {other}");
             ExitCode::from(9)
         }
     }
