@@ -8,7 +8,7 @@ Get a gateway, a signer and one agent command running end to end.
 - **Postgres 16** — the command/decision journal.
 - **Redis** — grants and open approval requests (native TTL).
 - **OpenBao** with an SSH CA engine — mints the throwaway SSH certificates the gateway uses to reach targets.
-- An Ed25519 **agent key** per agent (OpenSSH format, `ssh-keygen -t ed25519`), with its public key registered in the gateway config.
+- An Ed25519 **agent key** per agent — create it with `agentgate identity agent <name>` (writes `~/.config/agentgate/keys/<name>`, owner-only), then register the printed public key in the gateway config.
 - A target host running an SSH server, reachable by the gateway, whose host key you can pin.
 
 ## Build

@@ -2,7 +2,7 @@
 //! the outcome. Thin glue only — classification, policy and redaction stay
 //! gateway-side; this crate shares only the wire contract.
 
-mod config;
+pub mod config;
 mod error;
 mod run;
 mod signing;

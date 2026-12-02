@@ -12,6 +12,8 @@ gateway = { path = "../gateway" }
 client = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true }
+ssh-key = { workspace = true }
+rand_core = { workspace = true }
 
 [dev-dependencies]
 engine = { workspace = true }

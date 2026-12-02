@@ -28,7 +28,7 @@ agent (harnessA)                      gateway                          target (m
 | `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Redis grant store, Redis approval-request store. |
 | `signer` | The enforcement point: a separate binary under a dedicated Unix user that answers signing requests over a Unix socket, only with a valid grant in Redis. |
 | `client` | The agent-facing library behind `agentgate run`: sign, POST (`/command`, `/status`, `/decision`), poll, wait, exit code; client config resolution (flag > env > file). |
-| `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` — approve/deny POST `/decision`, the CLI never touches the stores. Honest exit codes. |
+| `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` / `identity` — approve/deny POST `/decision`, the CLI never touches the stores. Honest exit codes. |
 | `fakes` | In-memory fakes for every port — the whole flow runs in tests without Postgres, Redis, OpenBao or SSH. |
 
 ## Ports & adapters

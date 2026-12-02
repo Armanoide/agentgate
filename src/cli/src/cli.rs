@@ -61,4 +61,16 @@ pub enum Commands {
         #[arg(long)]
         config: Option<String>,
     },
+    /// Create an agent key locally, or print machine host-key discovery steps.
+    #[command(override_usage = "agentgate identity <agent|machine> <name>")]
+    Identity {
+        /// What to create: an agent key, or the discovery steps for a machine.
+        #[arg(value_parser = ["agent", "machine"])]
+        kind: String,
+        /// Agent name (the key file name), or the target host for machine.
+        name: String,
+        /// Overwrite an existing agent key (gateway.toml registration goes stale).
+        #[arg(long)]
+        force: bool,
+    },
 }

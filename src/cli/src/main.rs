@@ -1,5 +1,5 @@
 //! `agentgate` — single binary: gateway daemon (`serve`), agent client (`run`),
-//! and the terminal approve/deny fallback.
+//! the terminal approve/deny fallback, and `identity` keygen.
 
 mod app;
 
@@ -22,5 +22,6 @@ async fn main() -> ExitCode {
         } => app::run::run_command(commande, cible, user, gateway, agent_key, gateway_ca).await,
         Commands::Approve { id, config } => app::approve::approve(id, config).await,
         Commands::Deny { id, reason, config } => app::deny::deny(id, reason, config).await,
+        Commands::Identity { kind, name, force } => app::identity::identity(&kind, &name, force),
     }
 }

@@ -55,7 +55,7 @@ fn config_path_from(flag: Option<&str>, env: Option<&str>, home_base: PathBuf) -
         .unwrap_or_else(|| home_base.join("agentgate").join("config.toml"))
 }
 
-fn default_home_base() -> PathBuf {
+pub fn default_home_base() -> PathBuf {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))]

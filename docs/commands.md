@@ -89,6 +89,44 @@ denied: not today
 
 - Same exit-code shape as approve: 0 denied, 2 usage, 6 refused/expired (the gateway also refuses a blank `--reason` with `deny requires a reason`), 9 store or gateway connection failure.
 
+## agentgate identity
+
+Create an identity: generate an agent key locally, or print the discovery steps for a machine host key. Nothing is auto-registered — you paste into `gateway.toml` by hand; the CLI never touches the gateway, its config or the stores.
+
+- `agentgate identity <agent|machine> <name> [--force]`
+
+```sh
+agentgate identity agent harnessA
+agentgate identity machine machineB
+```
+
+- `identity agent <name>` — generates an Ed25519 keypair and writes the private key to `~/.config/agentgate/keys/<name>` (owner-only `0600`; Windows `%APPDATA%\agentgate\keys\` — the same per-tool folder as the client config), with `<name>.pub` alongside (`0644`). An existing key file is refused (exit 2); `--force` rewrites it atomically and warns that the `gateway.toml` registration is stale. The private key is never printed — only its path and the public key line (stdout):
+
+```text
+agent key ready: /home/harnessA/.config/agentgate/keys/harnessA (owner-only, 600)
+
+public key (paste into gateway.toml [[agents]]):
+ssh-ed25519 AAAA… harnessA
+
+snippet (paste into gateway.toml):
+name = "harnessA"
+public_key = "ssh-ed25519 AAAA… harnessA"
+```
+
+- `identity machine <host>` — the host key belongs to the host: no generation, no network probe. Prints the discovery command and the `[[hosts]]` snippet to complete once you hold the discovered key (stdout):
+
+```text
+machine identity — the host key belongs to the host, not to the CLI.
+discover it:
+  ssh-keyscan machineB
+
+then add to gateway.toml:
+host = "machineB"
+host_key = "ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> machineB"
+```
+
+- Exit codes: `0` ok; `2` usage — empty name/host, or the key file exists without `--force`; `9` I/O failure (key not writable).
+
 ## agentgate-signer
 
 The enforcement point: loads its TOML config and serves the signing socket. The gateway talks to it over that Unix socket; the signing key never leaves this process, and a request without a valid grant in Redis is not signed.
