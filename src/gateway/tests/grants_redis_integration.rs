@@ -101,9 +101,9 @@ async fn redis_grant_store_against_sandbox() {
     let store = build_grant_store(&config(&addr)).expect("redis grant store");
 
     let grant = Grant {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        target_host: "machineA".into(),
+        target_host: "host1".into(),
     };
 
     // 1. put → check: the grant is present with a real remaining TTL ≤ asked.
@@ -112,7 +112,7 @@ async fn redis_grant_store_against_sandbox() {
         .await
         .expect("put");
     let remaining = store
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .expect("check")
         .expect("grant present after put");
@@ -129,7 +129,7 @@ async fn redis_grant_store_against_sandbox() {
         .await
         .expect("raw connection");
     let value: String = redis::cmd("GET")
-        .arg(grant_key("harnessA", "docker restart", "machineA"))
+        .arg(grant_key("agent1", "docker restart", "host1"))
         .query_async(&mut raw)
         .await
         .expect("raw GET");
@@ -149,9 +149,9 @@ async fn redis_grant_store_against_sandbox() {
     // 4. Expiry: Redis-native TTL kills the grant on its own — check after
     //    the 1s TTL must be None with no delete from us.
     let ephemeral = Grant {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "rm file".into(),
-        target_host: "machineA".into(),
+        target_host: "host1".into(),
     };
     store
         .put(&ephemeral, Duration::from_secs(1))
@@ -161,7 +161,7 @@ async fn redis_grant_store_against_sandbox() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         store
-            .check("harnessA", "rm file", "machineA")
+            .check("agent1", "rm file", "host1")
             .await
             .expect("check"),
         None,
@@ -171,14 +171,14 @@ async fn redis_grant_store_against_sandbox() {
     // 5. A raw SET without EX (hand-rolled or buggy writer): the key exists
     //    but has no TTL — check must answer None, not a stale Some.
     redis::cmd("SET")
-        .arg(grant_key("harnessA", "docker restart", "machineA"))
+        .arg(grant_key("agent1", "docker restart", "host1"))
         .arg(encode_grant(&grant))
         .query_async::<()>(&mut raw)
         .await
         .expect("raw SET without EX");
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .expect("check"),
         None,
@@ -197,7 +197,7 @@ async fn redis_grant_store_against_sandbox() {
         .expect("FLUSHALL on throwaway sandbox");
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .expect("check"),
         None,

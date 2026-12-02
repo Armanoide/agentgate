@@ -1,5 +1,5 @@
 //! The `identity` subcommand: generate an agent Ed25519 key locally, or print
-//! the machine host-key discovery steps. The host key belongs to the host and
+//! the host-key discovery steps. The host key belongs to the host and
 //! nothing is auto-registered — the operator pastes into `gateway.toml` by hand.
 
 use rand_core::OsRng;
@@ -20,10 +20,10 @@ pub fn identity(kind: &str, name: &str, force: bool) -> ExitCode {
             }
             print
         }),
-        "machine" => machine_steps(name),
+        "host" => host_steps(name),
         other => Err((
             2,
-            format!("unknown identity kind: {other} — expected agent or machine"),
+            format!("unknown identity kind: {other} — expected agent or host"),
         )),
     };
     match outcome {
@@ -41,7 +41,9 @@ pub fn identity(kind: &str, name: &str, force: bool) -> ExitCode {
 /// Same home base as the client config — keys live in the per-tool folder,
 /// next to config.toml.
 fn keys_dir() -> PathBuf {
-    client::config::default_home_base().join("agentgate").join("keys")
+    client::config::default_home_base()
+        .join("agentgate")
+        .join("keys")
 }
 
 /// Writes `<dir>/<name>` (0600) and `<dir>/<name>.pub` (0644), returns the
@@ -55,10 +57,12 @@ fn create_agent_key(
     if name.is_empty() {
         return Err((
             2,
-            "missing agent name — usage: agentgate identity <agent|machine> <name>".into(),
+            "missing agent name — usage: agentgate identity <agent|host> <name>".into(),
         ));
     }
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         || name == "."
         || name == ".."
     {
@@ -99,7 +103,13 @@ fn create_agent_key(
             .and_then(|mut file| file.write_all(pem.as_bytes()))
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
-                    (2, format!("{} already exists — pass --force to overwrite", path.display()))
+                    (
+                        2,
+                        format!(
+                            "{} already exists — pass --force to overwrite",
+                            path.display()
+                        ),
+                    )
                 } else {
                     let _ = std::fs::remove_file(&path);
                     (9, format!("write {}: {error}", path.display()))
@@ -147,7 +157,9 @@ fn write_pub(path: &Path, pub_line: &str) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o644);
     }
-    options.open(path)?.write_all(format!("{pub_line}\n").as_bytes())?;
+    options
+        .open(path)?
+        .write_all(format!("{pub_line}\n").as_bytes())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -157,16 +169,16 @@ fn write_pub(path: &Path, pub_line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn machine_steps(host: &str) -> Result<String, Failure> {
+fn host_steps(host: &str) -> Result<String, Failure> {
     let host = host.trim();
     if host.is_empty() {
         return Err((
             2,
-            "missing host — usage: agentgate identity machine <host>".into(),
+            "missing host — usage: agentgate identity host <host>".into(),
         ));
     }
     Ok(format!(
-        "machine identity — the host key belongs to the host, not to the CLI.\ndiscover it:\n  ssh-keyscan {host}\n\nthen add to gateway.toml:\nhost = \"{host}\"\nhost_key = \"ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> {host}\"\n"
+        "host identity — the host key belongs to the host, not to the CLI.\ndiscover it:\n  ssh-keyscan {host}\n\nthen add to gateway.toml:\nhost = \"{host}\"\nhost_key = \"ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> {host}\"\n"
     ))
 }
 
@@ -175,10 +187,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agentgate-identity-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("agentgate-identity-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
@@ -189,31 +199,31 @@ mod tests {
     fn agent_key_is_owner_only_and_pub_matches_private() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir("agent");
-        let (print, warning) = create_agent_key(&dir, "harnessA", false).expect("keygen");
+        let (print, warning) = create_agent_key(&dir, "agent1", false).expect("keygen");
         assert!(warning.is_none());
-        let path = dir.join("harnessA");
+        let path = dir.join("agent1");
         assert_eq!(
             std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777,
             0o600
         );
         assert_eq!(
-            std::fs::metadata(dir.join("harnessA.pub"))
+            std::fs::metadata(dir.join("agent1.pub"))
                 .expect("pub meta")
                 .permissions()
                 .mode()
                 & 0o777,
             0o644
         );
-        let pub_content = std::fs::read_to_string(dir.join("harnessA.pub")).expect("pub");
+        let pub_content = std::fs::read_to_string(dir.join("agent1.pub")).expect("pub");
         let key =
             PrivateKey::from_openssh(std::fs::read_to_string(&path).expect("key")).expect("parse");
         let pub_line = pub_content.trim_end();
         // The PEM does not carry the comment — compare material, then the name.
         let parsed = ssh_key::PublicKey::from_openssh(pub_line).expect("parse pub");
         assert_eq!(parsed.key_data(), key.public_key().key_data());
-        assert_eq!(parsed.comment(), "harnessA");
+        assert_eq!(parsed.comment(), "agent1");
         assert!(pub_line.starts_with("ssh-ed25519 "));
-        assert!(print.contains(&format!("name = \"{h}\"", h = "harnessA")));
+        assert!(print.contains(&format!("name = \"{h}\"", h = "agent1")));
         assert!(print.contains(&format!("public_key = \"{pub_line}\"")));
         assert!(!print.contains("PRIVATE KEY"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -222,13 +232,13 @@ mod tests {
     #[test]
     fn existing_key_without_force_exits_two_and_keeps_file() {
         let dir = temp_dir("refuse");
-        create_agent_key(&dir, "harnessA", false).expect("first keygen");
-        let before = std::fs::read(dir.join("harnessA")).expect("read");
-        let (code, message) = create_agent_key(&dir, "harnessA", false).expect_err("must refuse");
+        create_agent_key(&dir, "agent1", false).expect("first keygen");
+        let before = std::fs::read(dir.join("agent1")).expect("read");
+        let (code, message) = create_agent_key(&dir, "agent1", false).expect_err("must refuse");
         assert_eq!(code, 2);
         assert!(message.contains("already exists — pass --force to overwrite"));
         assert_eq!(
-            std::fs::read(dir.join("harnessA")).expect("read after"),
+            std::fs::read(dir.join("agent1")).expect("read after"),
             before
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -239,45 +249,47 @@ mod tests {
     fn force_rewrites_key_and_warns_stale() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir("force");
-        create_agent_key(&dir, "harnessA", false).expect("first keygen");
-        let before = std::fs::read(dir.join("harnessA")).expect("read");
-        let (_, warning) = create_agent_key(&dir, "harnessA", true).expect("force keygen");
+        create_agent_key(&dir, "agent1", false).expect("first keygen");
+        let before = std::fs::read(dir.join("agent1")).expect("read");
+        let (_, warning) = create_agent_key(&dir, "agent1", true).expect("force keygen");
         assert_eq!(
             warning.expect("stale warning"),
             "warning: overwritten existing key — gateway.toml registration is stale"
         );
         assert_ne!(
-            std::fs::read(dir.join("harnessA")).expect("read after"),
+            std::fs::read(dir.join("agent1")).expect("read after"),
             before
         );
-        let pub_content = std::fs::read_to_string(dir.join("harnessA.pub")).expect("pub");
-        let new_key = PrivateKey::from_openssh(std::fs::read_to_string(dir.join("harnessA")).expect("key")).expect("parse");
+        let pub_content = std::fs::read_to_string(dir.join("agent1.pub")).expect("pub");
+        let new_key =
+            PrivateKey::from_openssh(std::fs::read_to_string(dir.join("agent1")).expect("key"))
+                .expect("parse");
         let parsed = ssh_key::PublicKey::from_openssh(pub_content.trim_end()).expect("parse pub");
         assert_eq!(parsed.key_data(), new_key.public_key().key_data());
         assert_eq!(
-            std::fs::metadata(dir.join("harnessA"))
+            std::fs::metadata(dir.join("agent1"))
                 .expect("meta")
                 .permissions()
                 .mode()
                 & 0o777,
             0o600
         );
-        assert!(!dir.join("harnessA.tmp").exists());
+        assert!(!dir.join("agent1.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn machine_print_carries_keyscan_and_snippet() {
-        let print = machine_steps("machineA").expect("machine steps");
-        assert!(print.contains("ssh-keyscan machineA"));
-        assert!(print.contains("host = \"machineA\""));
-        assert!(print.contains("host_key = \"ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> machineA\""));
+    fn host_print_carries_keyscan_and_snippet() {
+        let print = host_steps("host1").expect("host steps");
+        assert!(print.contains("ssh-keyscan host1"));
+        assert!(print.contains("host = \"host1\""));
+        assert!(print.contains("host_key = \"ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> host1\""));
     }
 
     #[test]
     fn empty_name_or_host_and_unknown_kind_exit_two() {
         assert_eq!(identity("agent", "   ", false), ExitCode::from(2));
-        assert_eq!(identity("machine", "   ", false), ExitCode::from(2));
+        assert_eq!(identity("host", "   ", false), ExitCode::from(2));
         assert_eq!(identity("nope", "x", false), ExitCode::from(2));
     }
 
@@ -304,12 +316,16 @@ mod tests {
     #[test]
     fn force_overwrite_survives_tmp_error() {
         let dir = temp_dir("tmperr");
-        create_agent_key(&dir, "harnessA", false).expect("first keygen");
-        let before = std::fs::read(dir.join("harnessA")).expect("read");
-        std::fs::create_dir(dir.join(".harnessA.tmp")).expect("tmp dir");
-        let (code, _) = create_agent_key(&dir, "harnessA", true).expect_err("tmp collision must fail");
+        create_agent_key(&dir, "agent1", false).expect("first keygen");
+        let before = std::fs::read(dir.join("agent1")).expect("read");
+        std::fs::create_dir(dir.join(".agent1.tmp")).expect("tmp dir");
+        let (code, _) =
+            create_agent_key(&dir, "agent1", true).expect_err("tmp collision must fail");
         assert_eq!(code, 9);
-        assert_eq!(std::fs::read(dir.join("harnessA")).expect("read after"), before);
+        assert_eq!(
+            std::fs::read(dir.join("agent1")).expect("read after"),
+            before
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

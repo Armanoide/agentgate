@@ -44,14 +44,18 @@ enforce_allowed_families = false
 # ntfy_user = "agentgate"
 # ntfy_password_file = "/etc/agentgate/ntfy.pass"
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY harnessA"
-allowed_hosts = ["machineA", "machineB"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY agent1"
+allowed_hosts = ["host1", "host2"]
 allowed_families = ["docker restart", "systemctl restart"]
 
 # Target hosts the gateway may ssh into, each pinned to one host key.
 # The gateway seeds this list into Postgres and prunes anything else, so
 # revoke a host by removing its entry and restarting.
 [[hosts]]
-host = "machineB"
-host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY machineB"
+host = "host1"
+host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY host1"
+
+[[hosts]]
+host = "host2"
+host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY host2"

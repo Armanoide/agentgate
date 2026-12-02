@@ -19,9 +19,9 @@ redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_TEST harnessA"
-allowed_hosts = ["machineA"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
 allowed_families = ["docker restart"]
 "#;
 
@@ -45,7 +45,7 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("harnessA", "docker restart", "machineA"),
+            &grant("agent1", "docker restart", "host1"),
             ttl_or_default(None),
         )
         .await
@@ -57,41 +57,29 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
     let cases: [(&str, &str, &str, &str, Option<Duration>); 7] = [
         (
             "exact scope",
-            "harnessA",
+            "agent1",
             "docker restart",
-            "machineA",
+            "host1",
             Some(Duration::from_secs(6600)),
         ),
-        (
-            "other agent",
-            "harnessB",
-            "docker restart",
-            "machineA",
-            None,
-        ),
-        (
-            "other family",
-            "harnessA",
-            "systemctl restart",
-            "machineA",
-            None,
-        ),
-        ("other host", "harnessA", "docker restart", "machineB", None),
+        ("other agent", "agent2", "docker restart", "host1", None),
+        ("other family", "agent1", "systemctl restart", "host1", None),
+        ("other host", "agent1", "docker restart", "host2", None),
         (
             "all different",
-            "harnessB",
+            "agent2",
             "systemctl restart",
-            "machineB",
+            "host2",
             None,
         ),
         // Prefixes must not leak: a `docker restart` grant never covers
         // the bare family nor an extended one (kills starts_with matching).
-        ("shorter family", "harnessA", "docker", "machineA", None),
+        ("shorter family", "agent1", "docker", "host1", None),
         (
             "longer family",
-            "harnessA",
+            "agent1",
             "docker restart nginx",
-            "machineA",
+            "host1",
             None,
         ),
     ];
@@ -107,7 +95,7 @@ async fn expired_grant_is_not_covered() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("harnessA", "docker restart", "machineA"),
+            &grant("agent1", "docker restart", "host1"),
             Duration::from_secs(3600),
         )
         .await
@@ -116,7 +104,7 @@ async fn expired_grant_is_not_covered() {
     clock.advance(Duration::from_secs(3601));
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None
@@ -131,14 +119,14 @@ async fn grant_covers_until_one_second_before_deadline_and_expires_at_it() {
     let (store, clock) = store_with_clock();
     let ttl = Duration::from_secs(60);
     store
-        .put(&grant("harnessA", "docker restart", "machineA"), ttl)
+        .put(&grant("agent1", "docker restart", "host1"), ttl)
         .await
         .unwrap();
 
     clock.advance(ttl - Duration::from_secs(1));
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         Some(Duration::from_secs(1)),
@@ -148,7 +136,7 @@ async fn grant_covers_until_one_second_before_deadline_and_expires_at_it() {
     clock.advance(Duration::from_secs(1));
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None,
@@ -163,14 +151,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("harnessA", "docker restart", "machineA"),
+            &grant("agent1", "docker restart", "host1"),
             Duration::from_secs(60),
         )
         .await
         .unwrap();
     store
         .put(
-            &grant("harnessB", "systemctl restart", "machineB"),
+            &grant("agent2", "systemctl restart", "host2"),
             Duration::from_secs(120),
         )
         .await
@@ -178,14 +166,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
 
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         Some(Duration::from_secs(60))
     );
     assert_eq!(
         store
-            .check("harnessB", "systemctl restart", "machineB")
+            .check("agent2", "systemctl restart", "host2")
             .await
             .unwrap(),
         Some(Duration::from_secs(120))
@@ -193,14 +181,14 @@ async fn parallel_grants_cover_only_their_own_scope() {
     // Cross-scope checks stay uncovered — a grant never leaks.
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineB")
+            .check("agent1", "docker restart", "host2")
             .await
             .unwrap(),
         None
     );
     assert_eq!(
         store
-            .check("harnessB", "systemctl restart", "machineA")
+            .check("agent2", "systemctl restart", "host1")
             .await
             .unwrap(),
         None
@@ -210,7 +198,7 @@ async fn parallel_grants_cover_only_their_own_scope() {
     clock.advance(Duration::from_secs(61));
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None,
@@ -218,7 +206,7 @@ async fn parallel_grants_cover_only_their_own_scope() {
     );
     assert_eq!(
         store
-            .check("harnessB", "systemctl restart", "machineB")
+            .check("agent2", "systemctl restart", "host2")
             .await
             .unwrap(),
         Some(Duration::from_secs(59)),
@@ -233,7 +221,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("harnessA", "docker restart", "machineA"),
+            &grant("agent1", "docker restart", "host1"),
             ttl_or_default(None),
         )
         .await
@@ -241,7 +229,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
 
     // Initial check at submission time: covered → command starts.
     let initial_decision = store
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .unwrap();
     assert!(initial_decision.is_some());
@@ -252,7 +240,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
     // A new submission is refused…
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None,
@@ -277,7 +265,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
     let (store, clock) = store_with_clock();
     store
         .put(
-            &grant("harnessA", "docker restart", "machineA"),
+            &grant("agent1", "docker restart", "host1"),
             ttl_or_default(None),
         )
         .await
@@ -285,7 +273,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
 
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         Some(DEFAULT_GRANT_TTL)
@@ -294,7 +282,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
     clock.advance(DEFAULT_GRANT_TTL);
     assert_eq!(
         store
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None,
@@ -313,15 +301,15 @@ async fn classified_family_flows_from_store_check_into_policy() {
 
     store
         .put(
-            &grant("harnessA", &classified.family, "machineA"),
+            &grant("agent1", &classified.family, "host1"),
             ttl_or_default(None),
         )
         .await
         .unwrap();
 
     let submission = |has_grant: bool| PolicyCheck {
-        agent: "harnessA",
-        target_host: "machineA",
+        agent: "agent1",
+        target_host: "host1",
         family: &classified.family,
         command: "docker restart nginx",
         level: Level::L3,
@@ -330,7 +318,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
     };
 
     let remaining = store
-        .check("harnessA", &classified.family, "machineA")
+        .check("agent1", &classified.family, "host1")
         .await
         .unwrap();
     assert_eq!(
@@ -340,7 +328,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
 
     clock.advance(DEFAULT_GRANT_TTL);
     let remaining = store
-        .check("harnessA", &classified.family, "machineA")
+        .check("agent1", &classified.family, "host1")
         .await
         .unwrap();
     assert_eq!(

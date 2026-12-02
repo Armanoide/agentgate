@@ -105,15 +105,15 @@ signer_socket = "/run/agentgate/signer.sock"
 blacklist = ["shutdown", "reboot", "kill"]
 
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_TEST harnessA"
-allowed_hosts = ["machineA", "machineB"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1", "host2"]
 allowed_families = ["docker restart", "systemctl restart", "df", "cat .env"]
 
 [[agents]]
-name = "harnessB"
-public_key = "ssh-ed25519 AAAA_TEST harnessB"
-allowed_hosts = ["machineB"]
+name = "agent2"
+public_key = "ssh-ed25519 AAAA_TEST agent2"
+allowed_hosts = ["host2"]
 allowed_families = ["docker restart", "df"]
 "#;
 
@@ -159,7 +159,7 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check("harnessA", "machineA", "rm", "rm -rf /", Level::L3)
+                    ..check("agent1", "host1", "rm", "rm -rf /", Level::L3)
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
@@ -168,13 +168,7 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check(
-                        "harnessA",
-                        "machineA",
-                        "shutdown",
-                        "shutdown now",
-                        Level::L3,
-                    )
+                    ..check("agent1", "host1", "shutdown", "shutdown now", Level::L3)
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
@@ -184,8 +178,8 @@ allowed_families = ["docker restart", "df"]
                     has_grant: true,
                     has_signature: true,
                     ..check(
-                        "harnessA",
-                        "machineA",
+                        "agent1",
+                        "host1",
                         "docker restart",
                         "docker restart nginx",
                         Level::L3,
@@ -196,8 +190,8 @@ allowed_families = ["docker restart", "df"]
             (
                 "clean L3 without grant → approval first",
                 check(
-                    "harnessA",
-                    "machineA",
+                    "agent1",
+                    "host1",
                     "docker restart",
                     "docker restart nginx",
                     Level::L3,
@@ -209,8 +203,8 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     ..check(
-                        "harnessB",
-                        "machineA",
+                        "agent2",
+                        "host1",
                         "docker restart",
                         "docker restart x",
                         Level::L3,
@@ -220,17 +214,17 @@ allowed_families = ["docker restart", "df"]
             ),
             (
                 "unknown agent → refused",
-                check("ghost", "machineA", "df", "df", Level::L1),
+                check("ghost", "host1", "df", "df", Level::L1),
                 Decision::Refused(Refusal::NotAuthorized),
             ),
             (
                 "L1 authorized → auto-execute",
-                check("harnessA", "machineB", "df", "df -h", Level::L1),
+                check("agent1", "host2", "df", "df -h", Level::L1),
                 Decision::Execute,
             ),
             (
                 "L2 without grant → approval",
-                check("harnessA", "machineA", "cat .env", "cat .env", Level::L2),
+                check("agent1", "host1", "cat .env", "cat .env", Level::L2),
                 Decision::ApprovalRequired,
             ),
         ];
@@ -244,8 +238,8 @@ allowed_families = ["docker restart", "df"]
         let cfg = strict_config();
         assert_eq!(
             cfg.evaluate(&check(
-                "harnessA",
-                "machineA",
+                "agent1",
+                "host1",
                 "shutdown now",
                 "shutdown now",
                 Level::L3
@@ -260,14 +254,14 @@ allowed_families = ["docker restart", "df"]
         let cfg = config();
         assert!(!cfg.enforce_allowed_families, "flag defaults to false");
         assert_eq!(
-            cfg.evaluate(&check("harnessA", "machineA", "pwd", "pwd", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::L1)),
             Decision::Execute,
             "\"pwd\" is not in allowed_families but the flag is off"
         );
         assert_eq!(
             cfg.evaluate(&check(
-                "harnessA",
-                "machineA",
+                "agent1",
+                "host1",
                 "shutdown now",
                 "shutdown now",
                 Level::L3
@@ -281,11 +275,11 @@ allowed_families = ["docker restart", "df"]
     fn listed_families_only_when_the_flag_is_on() {
         let cfg = strict_config();
         assert_eq!(
-            cfg.evaluate(&check("harnessA", "machineA", "pwd", "pwd", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::L1)),
             Decision::Refused(Refusal::NotAuthorized)
         );
         assert_eq!(
-            cfg.evaluate(&check("harnessA", "machineA", "df", "df -h", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "df", "df -h", Level::L1)),
             Decision::Execute
         );
     }

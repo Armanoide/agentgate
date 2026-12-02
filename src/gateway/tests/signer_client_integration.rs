@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-const HOST_KEY: &str = "ssh-ed25519 AAAA_TEST machineA";
+const HOST_KEY: &str = "ssh-ed25519 AAAA_TEST host1";
 const CMD: &str = "docker restart nginx";
 
 struct Sandbox {
@@ -96,9 +96,9 @@ impl Drop for ServerGuard {
 
 fn request() -> SignatureRequest {
     SignatureRequest {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        target_host: "machineA".into(),
+        target_host: "host1".into(),
         host_key: HOST_KEY.into(),
         command_raw: CMD.into(),
     }
@@ -175,9 +175,9 @@ signer_socket = "{}"
     // 1. gateway-side adapter: grant written through the gateway's own
     //    GrantStore adapter → signature verifies against the signer's pubkey
     let grant = Grant {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        target_host: "machineA".into(),
+        target_host: "host1".into(),
     };
     grant_store
         .put(&grant, Duration::from_secs(3600))
@@ -187,7 +187,7 @@ signer_socket = "{}"
     // is within a second of the grant's EX — verify against the last few
     // plausible values rather than a literal
     let remaining = grant_store
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .expect("check")
         .expect("grant must be visible");

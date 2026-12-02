@@ -256,8 +256,7 @@ signer_socket = "/run/agentgate/signer.sock"
     #[test]
     fn builds_from_bare_host_port_without_io() {
         // construction is lazy — no postgres, no sshd needs to be listening
-        let cfg =
-            toml_with_ssh("[[hosts]]\nhost = \"machineA\"\nhost_key = \"ssh-ed25519 AAAA x\"\n");
+        let cfg = toml_with_ssh("[[hosts]]\nhost = \"host1\"\nhost_key = \"ssh-ed25519 AAAA x\"\n");
         assert!(build_target_executor(&cfg).is_ok());
     }
 
@@ -275,14 +274,14 @@ signer_socket = "/run/agentgate/signer.sock"
     #[test]
     fn target_addr_defaults_to_22() {
         assert_eq!(
-            SshTargetExecutor::target_addr("machineA").unwrap(),
-            ("machineA".into(), 22)
+            SshTargetExecutor::target_addr("host1").unwrap(),
+            ("host1".into(), 22)
         );
         assert_eq!(
-            SshTargetExecutor::target_addr("machineA:2222").unwrap(),
-            ("machineA".into(), 2222)
+            SshTargetExecutor::target_addr("host1:2222").unwrap(),
+            ("host1".into(), 2222)
         );
-        let err = SshTargetExecutor::target_addr("machineA:notaport").unwrap_err();
+        let err = SshTargetExecutor::target_addr("host1:notaport").unwrap_err();
         assert!(matches!(err, CoreError::Ssh(_)), "{err}");
     }
 
@@ -359,8 +358,8 @@ signer_socket = "/run/agentgate/signer.sock"
         let err = store
             .execute(
                 &Command {
-                    agent: "harnessA".into(),
-                    target_host: "machineA".into(),
+                    agent: "agent1".into(),
+                    target_host: "host1".into(),
                     user: "agent".into(),
                     raw: "echo hi".into(),
                 },

@@ -86,8 +86,8 @@ signer_socket = "/run/agentgate/signer.sock"
 fn request(command_raw: &str) -> ApprovalRequest {
     ApprovalRequest {
         id: None,
-        agent: "harnessA".into(),
-        target_host: "machineA".into(),
+        agent: "agent1".into(),
+        target_host: "host1".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: command_raw.into(),
@@ -137,14 +137,14 @@ async fn approval_request_lifecycle_against_sandbox() {
         .await
         .expect("connect");
     let stored: Option<String> = redis::cmd("GET")
-        .arg(request_key("harnessA", "docker restart", "machineA"))
+        .arg(request_key("agent1", "docker restart", "host1"))
         .query_async(&mut conn)
         .await
         .expect("GET");
     let payload = stored.expect("request must be visible in Redis");
     let json: serde_json::Value = serde_json::from_str(&payload).expect("payload is json");
-    assert_eq!(json["agent"], "harnessA");
-    assert_eq!(json["target_host"], "machineA");
+    assert_eq!(json["agent"], "agent1");
+    assert_eq!(json["target_host"], "host1");
     assert_eq!(json["family"], "docker restart");
     assert_eq!(json["level"], "L3");
     assert_eq!(json["command_raw"], "docker restart nginx");
@@ -156,35 +156,35 @@ async fn approval_request_lifecycle_against_sandbox() {
 
     // 3b. the same store reads the request back — the console/CLI path
     let (fetched, expired) = store
-        .get("harnessA", "docker restart", "machineA")
+        .get("agent1", "docker restart", "host1")
         .await
         .expect("get")
         .expect("request must read back");
     assert!(!expired, "a fresh request is not expired");
-    assert_eq!(fetched.agent, "harnessA");
-    assert_eq!(fetched.target_host, "machineA");
+    assert_eq!(fetched.agent, "agent1");
+    assert_eq!(fetched.target_host, "host1");
     assert_eq!(fetched.family, "docker restart");
     assert_eq!(fetched.level, Level::L3);
     assert_eq!(fetched.command_raw, "docker restart nginx");
 
     let missing = store
-        .get("harnessA", "systemctl restart", "machineA")
+        .get("agent1", "systemctl restart", "host1")
         .await
         .expect("get");
     assert!(missing.is_none(), "unknown scope must read as None");
 
     // 3c. delete closes the request — and is idempotent
     store
-        .delete("harnessA", "docker restart", "machineA")
+        .delete("agent1", "docker restart", "host1")
         .await
         .expect("delete");
     let after = store
-        .get("harnessA", "docker restart", "machineA")
+        .get("agent1", "docker restart", "host1")
         .await
         .expect("get");
     assert!(after.is_none(), "deleted request must not be visible");
     store
-        .delete("harnessA", "docker restart", "machineA")
+        .delete("agent1", "docker restart", "host1")
         .await
         .expect("delete is idempotent");
 
@@ -192,25 +192,21 @@ async fn approval_request_lifecycle_against_sandbox() {
     assert_eq!(store.mapping_get("a7f2-9c3d").await.expect("get"), None);
     assert!(
         store
-            .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+            .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
             .await
             .expect("mapping create"),
         "first insert must succeed"
     );
     assert!(
         !store
-            .mapping_create("a7f2-9c3d", "harnessB", "cat", "machineB")
+            .mapping_create("a7f2-9c3d", "agent2", "cat", "host2")
             .await
             .expect("mapping create"),
         "a colliding id must not overwrite"
     );
     assert_eq!(
         store.mapping_get("a7f2-9c3d").await.expect("get"),
-        Some((
-            "harnessA".into(),
-            "docker restart".into(),
-            "machineA".into()
-        ))
+        Some(("agent1".into(), "docker restart".into(), "host1".into()))
     );
     store
         .mapping_delete("a7f2-9c3d")

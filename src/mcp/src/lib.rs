@@ -40,9 +40,9 @@ pub const FORM_KEY: &str = "form";
 #[derive(Debug, Deserialize)]
 pub struct RunToolParams {
     /// The shell command to run on the target.
-    pub commande: String,
+    pub command: String,
     /// The target host.
-    pub cible: String,
+    pub host: String,
     /// Target unix user.
     pub user: String,
 }
@@ -52,8 +52,8 @@ pub struct RunToolParams {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Pending {
     pub id: String,
-    pub commande: String,
-    pub cible: String,
+    pub command: String,
+    pub host: String,
     pub user: String,
 }
 
@@ -82,8 +82,8 @@ impl Gateway {
             gateway: self.url.clone(),
             agent_key: String::new(),
             gateway_ca: None,
-            commande: args.commande.clone(),
-            cible: args.cible.clone(),
+            command: args.command.clone(),
+            host: args.host.clone(),
             user: args.user.clone(),
         };
         Ok(client::post_command(&self.http, &run_args, &self.key).await?)
@@ -149,14 +149,14 @@ impl AgentGateMcp {
 
     fn input_required(&self, id: &str, args: &RunToolParams) -> Result<CallToolResponse, McpError> {
         // classify is display-only here — enforcement re-reads the request store-side
-        let level = classify(&args.commande).level;
+        let level = classify(&args.command).level;
         // L2 is *sensitive* (file dumps, secret stores, network egress) — not read-only
         let kind = if level == Level::L2 {
             "sensitive"
         } else {
             "write"
         };
-        let message = format!("{} ({level:?}, {kind}) — approve?", args.commande);
+        let message = format!("{} ({level:?}, {kind}) — approve?", args.command);
         let mut input_requests = InputRequests::new();
         input_requests.insert(
             FORM_KEY.into(),
@@ -183,8 +183,8 @@ impl AgentGateMcp {
             .codec
             .seal_json(&Pending {
                 id: id.into(),
-                commande: args.commande.clone(),
-                cible: args.cible.clone(),
+                command: args.command.clone(),
+                host: args.host.clone(),
                 user: args.user.clone(),
             })
             .map_err(|e| McpError::Seal(e.to_string()))?;
@@ -254,8 +254,8 @@ impl AgentGateMcp {
         let envelope = self
             .gateway
             .post_command(&RunToolParams {
-                commande: pending.commande.clone(),
-                cible: pending.cible.clone(),
+                command: pending.command.clone(),
+                host: pending.host.clone(),
                 user: pending.user.clone(),
             })
             .await
@@ -323,11 +323,11 @@ impl ServerHandler for AgentGateMcp {
         let schema: std::sync::Arc<rmcp::model::JsonObject> = serde_json::from_value(json!({
             "type": "object",
             "properties": {
-                "commande": {"type": "string", "description": "The shell command to run"},
-                "cible": {"type": "string", "description": "The target host"},
+                "command": {"type": "string", "description": "The shell command to run"},
+                "host": {"type": "string", "description": "The target host"},
                 "user": {"type": "string", "description": "Target unix user"}
             },
-            "required": ["commande", "cible", "user"]
+            "required": ["command", "host", "user"]
         }))
         .expect("valid schema");
         let tool = Tool::new(
@@ -507,8 +507,8 @@ mod tests {
 
     fn params() -> RunToolParams {
         RunToolParams {
-            commande: "docker restart nginx".into(),
-            cible: "machineA".into(),
+            command: "docker restart nginx".into(),
+            host: "host1".into(),
             user: "agent".into(),
         }
     }

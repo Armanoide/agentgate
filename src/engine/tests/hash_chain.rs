@@ -16,8 +16,8 @@ fn ts(secs: u64) -> SystemTime {
 fn command(secs: u64, raw: &str) -> CommandRecord {
     CommandRecord {
         ts: ts(secs),
-        agent: "harnessA".into(),
-        target_host: "machineB".into(),
+        agent: "agent1".into(),
+        target_host: "host2".into(),
         level: Level::L1,
         family: "df".into(),
         command_raw: raw.into(),
@@ -30,8 +30,8 @@ fn command(secs: u64, raw: &str) -> CommandRecord {
 fn decision(secs: u64, outcome: DecisionOutcome) -> DecisionRecord {
     DecisionRecord {
         ts: ts(secs),
-        agent: "harnessB".into(),
-        target_host: "machineB".into(),
+        agent: "agent2".into(),
+        target_host: "host2".into(),
         family: "docker restart".into(),
         level: Level::L3,
         outcome,
@@ -166,7 +166,7 @@ fn canonical_form_is_a_known_vector() {
     // Locks the canonical encoding: a silent change here re-hashes every row.
     assert_eq!(
         command(1_700_000_000, "df -h").canonical(),
-        "16:17000000000000008:harnessA8:machineB2:L12:df5:df -h8:executed1:0-:"
+        "16:17000000000000006:agent15:host22:L12:df5:df -h8:executed1:0-:"
     );
 }
 
@@ -176,12 +176,12 @@ fn shifting_bytes_across_adjacent_field_borders_changes_the_canonical_form() {
     // length prefix these two records would encode to identical bytes.
     let first = CommandRecord {
         agent: "ab".into(),
-        target_host: "machineB".into(),
+        target_host: "host2".into(),
         ..command(1, "x")
     };
     let shifted = CommandRecord {
         agent: "a".into(),
-        target_host: "bmachineB".into(),
+        target_host: "bhost2".into(),
         ..command(1, "x")
     };
 
@@ -292,7 +292,7 @@ fn decision_canonical_form_is_a_known_vector() {
     // record appears in the vector, so a dropped field breaks this test.
     assert_eq!(
         decision(1_700_000_000, DecisionOutcome::Approved).canonical(),
-        "16:17000000000000008:harnessB8:machineB14:docker restart2:L38:approved9:operatorA-:4:7200"
+        "16:17000000000000006:agent25:host214:docker restart2:L38:approved9:operatorA-:4:7200"
     );
 }
 

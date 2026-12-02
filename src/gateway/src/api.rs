@@ -50,8 +50,8 @@ pub struct AppState {
 /// Wire format — French field names as the contract documents.
 #[derive(Debug, Deserialize)]
 struct CommandRequest {
-    pub commande: String,
-    pub cible: String,
+    pub command: String,
+    pub host: String,
     pub user: String,
     /// Unix seconds embedded in the signed body — the freshness proof the
     /// signature alone cannot carry (a captured pair replays otherwise).
@@ -402,7 +402,7 @@ async fn submit_command(
         Err(response) => return response,
     };
 
-    let classification = classify(&req.commande);
+    let classification = classify(&req.command);
     // L1 never needs a grant. L2/L3 read the store: a Redis failure is
     // fail-closed — the command must not degrade to "no grant" silently.
     let grant_ttl = if classification.level == Level::L1 {
@@ -410,7 +410,7 @@ async fn submit_command(
     } else {
         match state
             .grants
-            .check(&agent, &classification.family, &req.cible)
+            .check(&agent, &classification.family, &req.host)
             .await
         {
             Ok(Some(ttl)) => Some(ttl),
@@ -435,9 +435,9 @@ async fn submit_command(
     let has_grant = grant_ttl.is_some();
     let decision = state.config.evaluate(&PolicyCheck {
         agent: &agent,
-        target_host: &req.cible,
+        target_host: &req.host,
         family: &classification.family,
-        command: &req.commande,
+        command: &req.command,
         level: classification.level,
         has_grant,
         // the auth signature proves identity, not approval — no signer signature yet
@@ -453,7 +453,7 @@ async fn submit_command(
             }
         }
         Decision::ApprovalRequired => {
-            let pinned = pinned_host_key(&state.config.hosts, &req.cible).unwrap_or("");
+            let pinned = pinned_host_key(&state.config.hosts, &req.host).unwrap_or("");
             // Stale / host-key-changed guard: the old request is journaled as
             // its honest outcome and closed before the fresh pending flow.
             // Journaling lives in engine::guard — this branch owns the delete
@@ -461,7 +461,7 @@ async fn submit_command(
             let mut stale_delete_failed = false;
             match state
                 .requests
-                .get(&agent, &classification.family, &req.cible)
+                .get(&agent, &classification.family, &req.host)
                 .await
             {
                 Ok(Some((old, expired))) => {
@@ -528,17 +528,17 @@ async fn submit_command(
                 let request = ApprovalRequest {
                     id: Some(id.clone()),
                     agent: agent.to_string(),
-                    target_host: req.cible.clone(),
+                    target_host: req.host.clone(),
                     family: classification.family.clone(),
                     level: classification.level,
-                    command_raw: req.commande.clone(),
+                    command_raw: req.command.clone(),
                     host_key: pinned.to_string(),
                 };
                 match state.requests.create(&request, REQUEST_TTL).await {
                     Ok(true) => {
                         match state
                             .requests
-                            .mapping_create(&id, &agent, &classification.family, &req.cible)
+                            .mapping_create(&id, &agent, &classification.family, &req.host)
                             .await
                         {
                             Ok(true) => {
@@ -549,7 +549,7 @@ async fn submit_command(
                                 tracing::warn!("request id collision — regenerating");
                                 if let Err(e) = state
                                     .requests
-                                    .delete(&agent, &classification.family, &req.cible)
+                                    .delete(&agent, &classification.family, &req.host)
                                     .await
                                 {
                                     return execution_error("approval request", e);
@@ -564,7 +564,7 @@ async fn submit_command(
                         // is an error, never a pending answer stripped of its id.
                         match state
                             .requests
-                            .get(&agent, &classification.family, &req.cible)
+                            .get(&agent, &classification.family, &req.host)
                             .await
                         {
                             Ok(Some((open, _))) => pending_id = open.id,
@@ -632,11 +632,11 @@ async fn get_status(State(state): State<AppState>, headers: HeaderMap, body: Byt
         Err(response) => return response,
     };
 
-    let classification = classify(&req.commande);
+    let classification = classify(&req.command);
     // fail-closed like /command — a store failure is an error, never "declined"
     match state
         .grants
-        .check(&agent, &classification.family, &req.cible)
+        .check(&agent, &classification.family, &req.host)
         .await
     {
         Ok(Some(_ttl)) => return Json(StatusResponse { statut: "granted" }).into_response(),
@@ -645,7 +645,7 @@ async fn get_status(State(state): State<AppState>, headers: HeaderMap, body: Byt
     }
     match state
         .requests
-        .get(&agent, &classification.family, &req.cible)
+        .get(&agent, &classification.family, &req.host)
         .await
     {
         Ok(Some((_, false))) => Json(StatusResponse { statut: "pending" }).into_response(),
@@ -664,7 +664,7 @@ async fn execute_granted(
     classification: &Classification,
     grant_ttl: Option<std::time::Duration>,
 ) -> Response {
-    let host_key = match pinned_host_key(&state.config.hosts, &req.cible) {
+    let host_key = match pinned_host_key(&state.config.hosts, &req.host) {
         Some(key) => key.to_string(),
         None => {
             if let Err(journal_err) = append_record(
@@ -690,9 +690,9 @@ async fn execute_granted(
         .sign(&SignatureRequest {
             agent: agent.to_string(),
             family: classification.family.clone(),
-            target_host: req.cible.clone(),
+            target_host: req.host.clone(),
             host_key,
-            command_raw: req.commande.clone(),
+            command_raw: req.command.clone(),
         })
         .await
     {
@@ -736,7 +736,7 @@ async fn execute_granted(
         Some(DecisionRecord {
             ts: SystemTime::now(),
             agent: agent.to_string(),
-            target_host: req.cible.clone(),
+            target_host: req.host.clone(),
             family: classification.family.clone(),
             level: classification.level,
             outcome: DecisionOutcome::AutoGrant,
@@ -771,7 +771,7 @@ async fn execute_and_journal(
     classification: &Classification,
     decision: Option<DecisionRecord>,
 ) -> Response {
-    let (creds, _ttl) = match state.creds.get_ssh_creds(&req.cible, &req.user).await {
+    let (creds, _ttl) = match state.creds.get_ssh_creds(&req.host, &req.user).await {
         Ok(ok) => ok,
         Err(e) => {
             // failed before execution — the attempt is audited
@@ -792,9 +792,9 @@ async fn execute_and_journal(
     };
     let command = Command {
         agent: agent.to_string(),
-        target_host: req.cible.clone(),
+        target_host: req.host.clone(),
         user: req.user.clone(),
-        raw: req.commande.clone(),
+        raw: req.command.clone(),
     };
     let output = match state.targets.execute(&command, &creds).await {
         Ok(output) => output,
@@ -860,10 +860,10 @@ async fn append_record(
         .append_command(&CommandRecord {
             ts: SystemTime::now(),
             agent: agent.to_string(),
-            target_host: req.cible.clone(),
+            target_host: req.host.clone(),
             level: classification.level,
             family: classification.family.clone(),
-            command_raw: req.commande.clone(),
+            command_raw: req.command.clone(),
             status,
             exit_code,
             decision_id: None,

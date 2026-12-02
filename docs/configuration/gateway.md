@@ -53,7 +53,7 @@ One entry per agent; an empty matrix is valid (nothing is authorized). Revocatio
 |---|---|---|---|
 | `name` | string | yes | The identity policy and grants are scoped to. |
 | `public_key` | string | yes | Registered OpenSSH Ed25519 public key. An unparsable key fails the whole boot — a gateway that cannot tell its agents apart must not start. |
-| `allowed_hosts` | array of strings | default `[]` | Hosts this agent may target. Exact match on the `cible` string (`machineA` or `machineA:2222`). |
+| `allowed_hosts` | array of strings | default `[]` | Hosts this agent may target. Exact match on the `host` string (`host1` or `host1:2222`). |
 | `allowed_families` | array of strings | default `[]` | Families this agent may run (e.g. `"docker restart"`). Enforced when `enforce_allowed_families = true`. |
 
 ## `[[hosts]]` — pinned target hosts

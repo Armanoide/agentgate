@@ -6,8 +6,8 @@ pub const DECISION_NAMESPACE: &str = "agentgate-decision";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignedBody {
-    pub commande: String,
-    pub cible: String,
+    pub command: String,
+    pub host: String,
     pub user: String,
     pub ts: u64,
 }

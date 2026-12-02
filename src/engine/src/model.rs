@@ -35,7 +35,7 @@ impl ExitCode {
     }
 }
 
-/// A command submitted by an agent to the gateway: `{commande, cible, user}`
+/// A command submitted by an agent to the gateway: `{command, host, user}`
 /// plus the authenticated agent identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {

@@ -22,16 +22,16 @@ AGENTGATE_CONFIG=/etc/agentgate/gateway.toml agentgate serve
 
 Submit one command to the gateway and wait for its outcome (the agent client).
 
-- `agentgate run <commande> <cible> [--user <user>] [--gateway <url>] [--agent-key <path>] [--gateway-ca <path>]`
+- `agentgate run <command> <host> [--user <user>] [--gateway <url>] [--agent-key <path>] [--gateway-ca <path>]`
 
 ```sh
-agentgate run "df -h" machineA \
-  --gateway https://machineB:8443 \
-  --agent-key /home/harnessA/identity_ed25519 \
+agentgate run "df -h" host1 \
+  --gateway https://host2:8443 \
+  --agent-key /home/agent1/identity_ed25519 \
   --gateway-ca /etc/agentgate/gateway-ca.pem
 ```
 
-- `<commande>` is the command text, `<cible>` the target host. `--user` selects the target Unix user (default `agent`).
+- `<command>` is the command text, `<host>` the target host. `--user` selects the target Unix user (default `agent`).
 - Flag wins, then env, then the client config file: `--gateway` ← `$AGENTGATE_GATEWAY_URL` ← `gateway_url`, `--agent-key` ← `$AGENTGATE_AGENT_KEY` ← `agent_key`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` ← `gateway_ca` (https:// URLs only, unset means system roots). Missing gateway URL or agent key after all three sources: `missing gateway URL — pass --gateway, set $AGENTGATE_GATEWAY_URL or add gateway_url to <path>` / `missing agent key — …`, exit 2.
 - The agent key must be an owner-only (`chmod 600`) OpenSSH Ed25519 key — the client refuses anything else, exit 2.
 - L1 read: the gateway answers `executed`, stdout carries the target command's output (secrets redacted) and the exit code is the target command's own.
@@ -67,7 +67,7 @@ agentgate approve a7f2-9c3d
 approved
 ```
 
-- `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request id no longer open — resubmit`, `missing operator identity`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host machineA not pinned in config — refusing`.
+- `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request id no longer open — resubmit`, `missing operator identity`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host host1 not pinned in config — refusing`.
 - Gateway store failures arrive as `refused: backend error: <error>` followed by `warning: a grant may be live — check/revoke stores` and exit 9 — a grant may be live; a connection failure to the gateway also exits 9, a config/usage problem exits 2.
 
 ## agentgate deny
@@ -91,38 +91,38 @@ denied: not today
 
 ## agentgate identity
 
-Create an identity: generate an agent key locally, or print the discovery steps for a machine host key. Nothing is auto-registered — you paste into `gateway.toml` by hand; the CLI never touches the gateway, its config or the stores.
+Create an identity: generate an agent key locally, or print the discovery steps for a host key. Nothing is auto-registered — you paste into `gateway.toml` by hand; the CLI never touches the gateway, its config or the stores.
 
-- `agentgate identity <agent|machine> <name> [--force]`
+- `agentgate identity <agent|host> <name> [--force]`
 
 ```sh
-agentgate identity agent harnessA
-agentgate identity machine machineB
+agentgate identity agent agent1
+agentgate identity host host2
 ```
 
 - `identity agent <name>` — generates an Ed25519 keypair and writes the private key to `~/.config/agentgate/keys/<name>` (owner-only `0600`; Windows `%APPDATA%\agentgate\keys\` — the same per-tool folder as the client config), with `<name>.pub` alongside (`0644`). An existing key file is refused (exit 2); `--force` rewrites it atomically and warns that the `gateway.toml` registration is stale. The private key is never printed — only its path and the public key line (stdout):
 
 ```text
-agent key ready: /home/harnessA/.config/agentgate/keys/harnessA (owner-only, 600)
+agent key ready: /home/agent1/.config/agentgate/keys/agent1 (owner-only, 600)
 
 public key (paste into gateway.toml [[agents]]):
-ssh-ed25519 AAAA… harnessA
+ssh-ed25519 AAAA… agent1
 
 snippet (paste into gateway.toml):
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA… harnessA"
+name = "agent1"
+public_key = "ssh-ed25519 AAAA… agent1"
 ```
 
-- `identity machine <host>` — the host key belongs to the host: no generation, no network probe. Prints the discovery command and the `[[hosts]]` snippet to complete once you hold the discovered key (stdout):
+- `identity host <host>` — the host key belongs to the host: no generation, no network probe. Prints the discovery command and the `[[hosts]]` snippet to complete once you hold the discovered key (stdout):
 
 ```text
-machine identity — the host key belongs to the host, not to the CLI.
+host identity — the host key belongs to the host, not to the CLI.
 discover it:
-  ssh-keyscan machineB
+  ssh-keyscan host2
 
 then add to gateway.toml:
-host = "machineB"
-host_key = "ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> machineB"
+host = "host2"
+host_key = "ssh-ed25519 <REPLACE_WITH_DISCOVERED_KEY> host2"
 ```
 
 - Exit codes: `0` ok; `2` usage — empty name/host, or the key file exists without `--force`; `9` I/O failure (key not writable).

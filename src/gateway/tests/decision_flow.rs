@@ -39,8 +39,8 @@ fn config_for(name: &str, public: &str, pinned: bool) -> GatewayConfig {
     let hosts = if pinned {
         r#"
 [[hosts]]
-host = "machineA"
-host_key = "ssh-ed25519 AAAA_PINNED machineA"
+host = "host1"
+host_key = "ssh-ed25519 AAAA_PINNED host1"
 "#
     } else {
         ""
@@ -55,7 +55,7 @@ signer_socket = "/run/agentgate/signer.sock"
 [[agents]]
 name = "{name}"
 public_key = "{public}"
-allowed_hosts = ["machineA"]
+allowed_hosts = ["host1"]
 allowed_families = ["docker restart"]
 {hosts}"#
     );
@@ -147,7 +147,7 @@ fn decision_body(id: &str, decision: &str, decided_by: &str, reason: Option<&str
 /// Submit an L3 command and return the open request's id.
 async fn open_request(harness: &Harness, pair: &(PrivateKey, String)) -> String {
     let body = format!(
-        "{{\"commande\":\"docker restart nginx\",\"cible\":\"machineA\",\"user\":\"agent\",\"ts\":{}}}",
+        "{{\"command\":\"docker restart nginx\",\"host\":\"host1\",\"user\":\"agent\",\"ts\":{}}}",
         current_ts()
     );
     let sig = sign_ns(&pair.0, body.as_bytes(), AUTH_NAMESPACE);
@@ -163,7 +163,7 @@ async fn open_request(harness: &Harness, pair: &(PrivateKey, String)) -> String 
 async fn unknown_id_resolves_to_nothing_and_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let body = decision_body("dead-beef", "approve", "operatorA", None);
@@ -182,7 +182,7 @@ async fn unknown_id_resolves_to_nothing_and_is_refused() {
 async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -198,7 +198,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
 
     let ttl = harness
         .grants
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .expect("grant check")
         .expect("grant placed on the resolved scope");
@@ -211,7 +211,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
 
     assert!(harness
         .requests
-        .get("harnessA", "docker restart", "machineA")
+        .get("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .is_none());
@@ -226,7 +226,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
 async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
     let pair = keypair();
     let clock = Arc::new(FakeClock::default());
-    let harness = harness_with_clock(config_for("harnessA", &pair.1, true), clock.clone());
+    let harness = harness_with_clock(config_for("agent1", &pair.1, true), clock.clone());
     let id = open_request(&harness, &pair).await;
     clock.advance(Duration::from_secs(301));
 
@@ -240,7 +240,7 @@ async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
     assert!(
         harness
             .grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -252,7 +252,7 @@ async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
     assert_eq!(decisions[0].decided_by, "timeout");
     assert!(harness
         .requests
-        .get("harnessA", "docker restart", "machineA")
+        .get("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .is_none());
@@ -263,7 +263,7 @@ async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
 async fn host_key_change_answers_expired_and_journals_invalidation() {
     let pair = keypair();
     let clock = Arc::new(FakeClock::default());
-    let mut harness = harness_with_clock(config_for("harnessA", &pair.1, true), clock);
+    let mut harness = harness_with_clock(config_for("agent1", &pair.1, true), clock);
     let id = open_request(&harness, &pair).await;
 
     harness
@@ -271,9 +271,9 @@ async fn host_key_change_answers_expired_and_journals_invalidation() {
         .config
         .hosts
         .iter_mut()
-        .find(|h| h.host == "machineA")
+        .find(|h| h.host == "host1")
         .unwrap()
-        .host_key = "ssh-ed25519 AAAA_NEW machineA".into();
+        .host_key = "ssh-ed25519 AAAA_NEW host1".into();
 
     let body = decision_body(&id, "approve", "operatorA", None);
     let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
@@ -293,7 +293,7 @@ async fn host_key_change_answers_expired_and_journals_invalidation() {
 async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -314,7 +314,7 @@ async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
     assert_eq!(decisions[0].reason, Some("out of policy".to_string()));
     assert!(harness
         .requests
-        .get("harnessA", "docker restart", "machineA")
+        .get("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .is_none());
@@ -325,7 +325,7 @@ async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
 async fn deny_without_reason_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -344,14 +344,14 @@ async fn deny_without_reason_is_refused() {
 async fn approve_refused_when_the_open_request_is_already_gone() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
     // the request dies but the mapping lingers (store race) — refuse honestly
     harness
         .requests
-        .delete("harnessA", "docker restart", "machineA")
+        .delete("agent1", "docker restart", "host1")
         .await
         .expect("delete");
 
@@ -367,10 +367,10 @@ async fn approve_refused_when_the_open_request_is_already_gone() {
 #[tokio::test]
 async fn unpinned_host_is_refused_before_any_grant() {
     let pair = keypair();
-    // machineA allowed but never pinned — /command opens the ask with an
+    // host1 allowed but never pinned — /command opens the ask with an
     // empty host_key, the decision must refuse at the pin check, fail-closed
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, false),
+        config_for("agent1", &pair.1, false),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -380,13 +380,10 @@ async fn unpinned_host_is_refused_before_any_grant() {
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
-    assert_eq!(
-        json["raison"],
-        "host machineA not pinned in config — refusing"
-    );
+    assert_eq!(json["raison"], "host host1 not pinned in config — refusing");
     assert!(harness
         .grants
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .is_none());
@@ -396,7 +393,7 @@ async fn unpinned_host_is_refused_before_any_grant() {
 async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -436,7 +433,7 @@ async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
 async fn malformed_body_with_valid_signature_is_refused_six() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let body = r#"{"id":"a7f2-9c3d"}"#; // missing decision/decided_by/ts
@@ -453,7 +450,7 @@ async fn malformed_body_with_valid_signature_is_refused_six() {
 async fn unknown_decision_value_fails_closed() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -473,7 +470,7 @@ async fn unknown_decision_value_fails_closed() {
 async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     harness
@@ -481,12 +478,12 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
         .create(
             &ApprovalRequest {
                 id: Some("aaaa-1111".into()),
-                agent: "harnessA".into(),
-                target_host: "machineA".into(),
+                agent: "agent1".into(),
+                target_host: "host1".into(),
                 family: "docker restart".into(),
                 level: Level::L3,
                 command_raw: "docker restart nginx".into(),
-                host_key: "ssh-ed25519 AAAA_PINNED machineA".into(),
+                host_key: "ssh-ed25519 AAAA_PINNED host1".into(),
             },
             Duration::from_secs(300),
         )
@@ -494,12 +491,12 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
         .expect("create");
     harness
         .requests
-        .mapping_create("aaaa-1111", "harnessA", "docker restart", "machineA")
+        .mapping_create("aaaa-1111", "agent1", "docker restart", "host1")
         .await
         .expect("map real id");
     harness
         .requests
-        .mapping_create("ffff-0000", "harnessA", "docker restart", "machineA")
+        .mapping_create("ffff-0000", "agent1", "docker restart", "host1")
         .await
         .expect("map lingering id");
 
@@ -513,7 +510,7 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
     assert!(
         harness
             .grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -527,7 +524,7 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
             .await
             .unwrap()
             .map(|s| s.0),
-        Some("harnessA".into()),
+        Some("agent1".into()),
         "the open request's real id still resolves"
     );
 }
@@ -536,7 +533,7 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
 async fn empty_decided_by_is_refused_and_touches_nothing() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -559,7 +556,7 @@ async fn empty_decided_by_is_refused_and_touches_nothing() {
 async fn deny_with_blank_reason_is_refused_like_no_reason() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -596,7 +593,7 @@ async fn store_failure_on_approve_is_refused_with_code_nine_and_places_nothing()
 
     let pair = keypair();
     let mut harness = harness_with_clock(
-        config_for("harnessA", &pair.1, true),
+        config_for("agent1", &pair.1, true),
         Arc::new(FakeClock::default()),
     );
     let id = open_request(&harness, &pair).await;

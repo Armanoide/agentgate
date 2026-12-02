@@ -40,18 +40,11 @@ fn legacy_three_positional_is_now_a_usage_error() {
     let bin = env!("CARGO_BIN_EXE_agentgate");
     let cases: Vec<Vec<&str>> = vec![
         vec!["approve"],
-        vec!["approve", "harnessA", "docker restart", "machineA"],
+        vec!["approve", "agent1", "docker restart", "host1"],
         vec!["approve", "a7f2-9c3d", "extra"],
         vec!["deny"],
         vec!["deny", "a7f2-9c3d"], // missing --reason
-        vec![
-            "deny",
-            "harnessA",
-            "docker restart",
-            "machineA",
-            "--reason",
-            "x",
-        ],
+        vec!["deny", "agent1", "docker restart", "host1", "--reason", "x"],
     ];
     for case in cases {
         let out = Command::new(bin)

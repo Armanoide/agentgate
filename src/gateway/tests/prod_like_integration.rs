@@ -60,8 +60,8 @@ fn sign(key: &PrivateKey, body: &[u8]) -> String {
     BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
 }
 
-fn request_body(commande: &str, cible: &str, ts: u64) -> String {
-    format!("{{\"commande\":\"{commande}\",\"cible\":\"{cible}\",\"user\":\"agent\",\"ts\":{ts}}}")
+fn request_body(command: &str, host: &str, ts: u64) -> String {
+    format!("{{\"command\":\"{command}\",\"host\":\"{host}\",\"user\":\"agent\",\"ts\":{ts}}}")
 }
 
 fn now_secs() -> u64 {
@@ -321,7 +321,7 @@ bao_client_key = "{key}"
 bao_ca_cert = "{ca}"
 
 [[agents]]
-name = "harnessA"
+name = "agent1"
 public_key = "{public_key}"
 allowed_hosts = ["{target}"]
 allowed_families = [{families}]
@@ -450,9 +450,9 @@ async fn l1_passthrough_through_the_real_router() {
     let rows = raw_query(&stack.pg_addr, "SELECT status, agent FROM commands").await;
     assert!(
         rows.iter().any(|row| {
-            row.get::<_, String>(0) == "executed" && row.get::<_, String>(1) == "harnessA"
+            row.get::<_, String>(0) == "executed" && row.get::<_, String>(1) == "agent1"
         }),
-        "an executed row for harnessA must be journaled: {rows:?}"
+        "an executed row for agent1 must be journaled: {rows:?}"
     );
 }
 
@@ -491,11 +491,11 @@ async fn l3_full_cycle_through_the_real_stack() {
 
     let approvals = build_approval_store(&config).expect("approval store builds");
     let (request, expired) = approvals
-        .get("harnessA", "docker restart", &target)
+        .get("agent1", "docker restart", &target)
         .await
         .expect("approval store read")
         .expect("a pending request must be visible");
-    assert_eq!(request.agent, "harnessA");
+    assert_eq!(request.agent, "agent1");
     assert_eq!(request.family, "docker restart");
     assert_eq!(request.target_host, target);
     assert_eq!(request.level, Level::L3);
@@ -509,7 +509,7 @@ async fn l3_full_cycle_through_the_real_stack() {
     grants
         .put(
             &Grant {
-                agent: "harnessA".into(),
+                agent: "agent1".into(),
                 family: "docker restart".into(),
                 target_host: target.clone(),
             },
@@ -572,8 +572,8 @@ async fn l3_full_cycle_through_the_real_stack() {
     let decisions = raw_query(&stack.pg_addr, "SELECT outcome, agent FROM decisions").await;
     assert!(
         decisions.iter().any(|row| {
-            row.get::<_, String>(0) == "auto_grant" && row.get::<_, String>(1) == "harnessA"
+            row.get::<_, String>(0) == "auto_grant" && row.get::<_, String>(1) == "agent1"
         }),
-        "an auto_grant decision row for harnessA must be journaled: {decisions:?}"
+        "an auto_grant decision row for agent1 must be journaled: {decisions:?}"
     );
 }

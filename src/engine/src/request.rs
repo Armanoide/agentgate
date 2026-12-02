@@ -82,12 +82,12 @@ mod tests {
     fn request() -> ApprovalRequest {
         ApprovalRequest {
             id: None,
-            agent: "harnessA".into(),
-            target_host: "machineA".into(),
+            agent: "agent1".into(),
+            target_host: "host1".into(),
             family: "docker restart".into(),
             level: Level::L3,
             command_raw: "docker restart nginx".into(),
-            host_key: "ssh-ed25519 AAAA_TEST machineA".into(),
+            host_key: "ssh-ed25519 AAAA_TEST host1".into(),
         }
     }
 
@@ -99,8 +99,8 @@ mod tests {
     #[test]
     fn key_encodes_exact_scope() {
         assert_eq!(
-            request_key("harnessA", "docker restart", "machineA"),
-            "agentgate:request:harnessA:docker restart:machineA"
+            request_key("agent1", "docker restart", "host1"),
+            "agentgate:request:agent1:docker restart:host1"
         );
     }
 
@@ -158,7 +158,7 @@ mod tests {
     fn encode_is_compact_scope_json_in_fixed_field_order() {
         assert_eq!(
             encode_request(&request(), 1_700_000_300),
-            r#"{"agent":"harnessA","target_host":"machineA","family":"docker restart","level":"L3","command_raw":"docker restart nginx","host_key":"ssh-ed25519 AAAA_TEST machineA","expires_at":1700000300}"#
+            r#"{"agent":"agent1","target_host":"host1","family":"docker restart","level":"L3","command_raw":"docker restart nginx","host_key":"ssh-ed25519 AAAA_TEST host1","expires_at":1700000300}"#
         );
     }
 }

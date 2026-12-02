@@ -33,7 +33,7 @@ The key is loaded and checked **before** the socket is bound — a bad or group-
 One JSON request per connection, newline-terminated, 64 KiB cap:
 
 ```json
-{"agent":"harnessA","family":"docker restart","target_host":"machineA","host_key":"ssh-ed25519 AAAA... machineA","command_raw":"docker restart nginx"}
+{"agent":"agent1","family":"docker restart","target_host":"host1","host_key":"ssh-ed25519 AAAA... host1","command_raw":"docker restart nginx"}
 ```
 
 The signer re-checks the grant in Redis and answers either `{"signature":"<base64>"}` (raw 64-byte Ed25519 over the canonical versioned payload) or `{"error":"..."}`. Fields containing newlines are refused — the line-delimited contract must never be ambiguous.

@@ -158,7 +158,7 @@ signer_socket = "/run/agentgate/signer.sock"
     fn alternative_config_loads_with_different_addresses() {
         // The alternative config is pure TOML — moving the gateway needs no recompile.
         let path = temp_config(
-            "machineB-alt",
+            "host2-alt",
             r#"listen = "0.0.0.0:8443"
 bao_addr = "https://10.99.99.3:8200"
 postgres_addr = "10.99.99.3:5432"
@@ -166,8 +166,8 @@ redis_addr = "10.99.99.3:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
 [[hosts]]
-host = "machineB"
-host_key = "ssh-ed25519 AAAA_TEST machineB"
+host = "host2"
+host_key = "ssh-ed25519 AAAA_TEST host2"
 "#,
         );
         let cfg = load_config(path.to_str().unwrap()).expect("alternative config must load");
@@ -176,7 +176,7 @@ host_key = "ssh-ed25519 AAAA_TEST machineB"
         assert_eq!(cfg.postgres_addr, "10.99.99.3:5432");
         assert_eq!(cfg.redis_addr, "10.99.99.3:6379");
         assert_eq!(cfg.hosts.len(), 1);
-        assert_eq!(cfg.hosts[0].host, "machineB");
+        assert_eq!(cfg.hosts[0].host, "host2");
         fs::remove_file(path).unwrap();
     }
 

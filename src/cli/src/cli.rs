@@ -22,9 +22,9 @@ pub enum Commands {
     /// Run one command through the gateway (client).
     Run {
         /// The command to run.
-        commande: String,
+        command: String,
         /// The target host.
-        cible: String,
+        host: String,
         /// Target unix user.
         #[arg(long, default_value = "agent")]
         user: String,
@@ -61,13 +61,13 @@ pub enum Commands {
         #[arg(long)]
         config: Option<String>,
     },
-    /// Create an agent key locally, or print machine host-key discovery steps.
-    #[command(override_usage = "agentgate identity <agent|machine> <name>")]
+    /// Create an agent key locally, or print the host-key discovery steps.
+    #[command(override_usage = "agentgate identity <agent|host> <name>")]
     Identity {
-        /// What to create: an agent key, or the discovery steps for a machine.
-        #[arg(value_parser = ["agent", "machine"])]
+        /// What to create: an agent key, or the host-key discovery steps.
+        #[arg(value_parser = ["agent", "host"])]
         kind: String,
-        /// Agent name (the key file name), or the target host for machine.
+        /// Agent name (the key file name), or the host to discover.
         name: String,
         /// Overwrite an existing agent key (gateway.toml registration goes stale).
         #[arg(long)]

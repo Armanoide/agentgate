@@ -5,8 +5,8 @@ use client::{drop_ca_for_http, resolve_client_config, run as client_run, ClientE
 use std::process::ExitCode;
 
 pub async fn run_command(
-    commande: String,
-    cible: String,
+    command: String,
+    host: String,
     user: String,
     gateway: Option<String>,
     agent_key: Option<String>,
@@ -33,8 +33,8 @@ pub async fn run_command(
         gateway: config.gateway_url,
         agent_key: config.agent_key,
         gateway_ca,
-        commande,
-        cible,
+        command,
+        host,
         user,
     })
     .await

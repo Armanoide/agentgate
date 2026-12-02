@@ -143,8 +143,8 @@ async fn approve_places_grant_and_journals_approved_decision() {
 
     let request = ApprovalRequest {
         id: None,
-        agent: "harnessA".into(),
-        target_host: "machineA".into(),
+        agent: "agent1".into(),
+        target_host: "host1".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: "docker restart nginx".into(),
@@ -156,9 +156,9 @@ async fn approve_places_grant_and_journals_approved_decision() {
         .expect("create request");
 
     let args = ApproveArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineA".into(),
+        host: "host1".into(),
     };
     run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA")
         .await
@@ -166,7 +166,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
 
     // the grant is in Redis
     let ttl = grants
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .expect("grant check")
         .expect("grant must be placed");
@@ -185,7 +185,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
     // the request is gone — a re-approve cannot place a second grant
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .expect("get")
             .is_none(),
@@ -257,8 +257,8 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
 
     let request = ApprovalRequest {
         id: None,
-        agent: "harnessA".into(),
-        target_host: "machineA".into(),
+        agent: "agent1".into(),
+        target_host: "host1".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: "docker restart nginx".into(),
@@ -270,9 +270,9 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
         .expect("create request");
 
     let args = DenyArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineA".into(),
+        host: "host1".into(),
         reason: "out of policy".into(),
     };
     run_deny(&*approvals, &*logs, &args, "", "operatorA")
@@ -289,7 +289,7 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
     // no grant is placed by a denial
     assert!(
         grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .expect("grant check")
             .is_none(),
@@ -299,7 +299,7 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
     // the request is gone — a re-deny cannot journal a second decision
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .expect("get")
             .is_none(),
@@ -342,16 +342,16 @@ async fn approve_refuses_without_open_request() {
     let logs = build_log_store(&config).expect("log store");
 
     let args = ApproveArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineA".into(),
+        host: "host1".into(),
     };
     let result = run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA").await;
     assert!(result.is_err(), "no open request must refuse");
     assert_eq!(result.unwrap_err().exit_code(), 6);
     assert!(
         grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .expect("grant check")
             .is_none(),

@@ -207,7 +207,7 @@ async fn postgres_log_store_against_sandbox() {
         DecisionRecord {
             ts: at(0),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             family: "docker restart".into(),
             level: Level::L2,
             outcome: DecisionOutcome::Approved,
@@ -218,7 +218,7 @@ async fn postgres_log_store_against_sandbox() {
         DecisionRecord {
             ts: at(1),
             agent: "a2".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             family: "rm file".into(),
             level: Level::L3,
             outcome: DecisionOutcome::Denied,
@@ -229,7 +229,7 @@ async fn postgres_log_store_against_sandbox() {
         DecisionRecord {
             ts: at(2),
             agent: "a1".into(),
-            target_host: "machineB".into(),
+            target_host: "host2".into(),
             family: "git pull".into(),
             level: Level::L1,
             outcome: DecisionOutcome::AutoGrant,
@@ -305,7 +305,7 @@ async fn postgres_log_store_against_sandbox() {
         CommandRecord {
             ts: at(6),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L2,
             family: "docker restart".into(),
             command_raw: "docker restart api".into(),
@@ -316,7 +316,7 @@ async fn postgres_log_store_against_sandbox() {
         CommandRecord {
             ts: at(7),
             agent: "a2".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L3,
             family: "systemctl restart".into(),
             command_raw: "systemctl restart nginx".into(),
@@ -327,7 +327,7 @@ async fn postgres_log_store_against_sandbox() {
         CommandRecord {
             ts: at(8),
             agent: "a1".into(),
-            target_host: "machineB".into(),
+            target_host: "host2".into(),
             level: Level::L1,
             family: "docker ps".into(),
             command_raw: "docker ps".into(),
@@ -382,7 +382,7 @@ async fn postgres_log_store_against_sandbox() {
         .append_command(&CommandRecord {
             ts: at(9),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L2,
             family: "docker restart".into(),
             command_raw: "docker restart ghost".into(),
@@ -407,22 +407,22 @@ async fn postgres_log_store_against_sandbox() {
 
     let by_host = store
         .search(&LogFilter {
-            target_host: Some("machineA".into()),
+            target_host: Some("host1".into()),
             ..Default::default()
         })
         .await
         .expect("search by host");
-    assert_eq!(by_host.len(), 2, "machineA owns c1 and c2");
+    assert_eq!(by_host.len(), 2, "host1 owns c1 and c2");
 
-    let by_host_machine_b = store
+    let by_host_host2 = store
         .search(&LogFilter {
-            target_host: Some("machineB".into()),
+            target_host: Some("host2".into()),
             ..Default::default()
         })
         .await
         .expect("search by host");
-    assert_eq!(by_host_machine_b.len(), 1);
-    assert_eq!(by_host_machine_b[0].agent, "a1");
+    assert_eq!(by_host_host2.len(), 1);
+    assert_eq!(by_host_host2[0].agent, "a1");
 
     let by_level = store
         .search(&LogFilter {
@@ -486,7 +486,7 @@ async fn concurrent_appends_keep_a_single_valid_chain() {
         .map(|i| CommandRecord {
             ts: t0 + Duration::from_secs(8 - i),
             agent: format!("c{i}"),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L2,
             family: "docker restart".into(),
             command_raw: format!("docker restart api {i}"),
@@ -560,7 +560,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
         .append_command(&CommandRecord {
             ts: at(0),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L1,
             family: "docker restart".into(),
             command_raw: "docker restart api".into(),
@@ -574,7 +574,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
         .append_command(&CommandRecord {
             ts: at(1),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             level: Level::L1,
             family: "docker restart".into(),
             command_raw: "docker restart worker".into(),
@@ -588,7 +588,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
         .append_decision(&DecisionRecord {
             ts: at(2),
             agent: "a1".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
             family: "docker restart".into(),
             level: Level::L3,
             outcome: DecisionOutcome::Approved,
@@ -647,8 +647,8 @@ async fn out_of_order_ts_appends_read_back_in_linkage_order() {
         store
             .append_command(&CommandRecord {
                 ts: at(s),
-                agent: "harnessA".into(),
-                target_host: "machineA".into(),
+                agent: "agent1".into(),
+                target_host: "host1".into(),
                 level: Level::L1,
                 family: "docker restart".into(),
                 command_raw: format!("docker restart api {s}"),

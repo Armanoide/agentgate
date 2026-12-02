@@ -19,8 +19,8 @@ use std::time::Duration;
 fn fixture_request() -> ApprovalRequest {
     ApprovalRequest {
         id: None,
-        agent: "harnessA".into(),
-        target_host: "machineA".into(),
+        agent: "agent1".into(),
+        target_host: "host1".into(),
         family: "docker restart".into(),
         level: Level::L3,
         command_raw: "docker restart nginx".into(),
@@ -30,17 +30,17 @@ fn fixture_request() -> ApprovalRequest {
 
 fn args() -> ApproveArgs {
     ApproveArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineA".into(),
+        host: "host1".into(),
     }
 }
 
 fn deny_args() -> DenyArgs {
     DenyArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineA".into(),
+        host: "host1".into(),
         reason: "out of policy".into(),
     }
 }
@@ -60,7 +60,7 @@ async fn approve_refuses_without_open_request_and_places_nothing() {
     assert_eq!(err.message(), "no open request for (agent, family, host)");
     assert_eq!(
         grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap(),
         None,
@@ -84,7 +84,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
         .expect("approve");
 
     let ttl = grants
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .expect("grant placed");
@@ -142,7 +142,7 @@ async fn approve_with_failing_log_store_still_reports_honestly() {
     assert_eq!(err.exit_code(), 9);
     assert!(
         grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_some(),
@@ -162,9 +162,9 @@ async fn approve_for_other_host_refuses_with_open_request() {
 
     // same agent+family, other host — the request does not match
     let orphan = ApproveArgs {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         family: "docker restart".into(),
-        host: "machineB".into(),
+        host: "host2".into(),
     };
     let err = run_approve(&approvals, &grants, &logs, &orphan, "", "operatorA")
         .await
@@ -195,7 +195,7 @@ async fn approve_stale_request_journals_expired_and_refuses_before_grant() {
     assert_eq!(err.message(), "request expired — resubmit the command");
     assert!(
         grants
-            .check("harnessA", "docker restart", "machineA")
+            .check("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -222,7 +222,7 @@ async fn stale_approve_deletes_request_and_its_mapping() {
         .await
         .expect("create");
     approvals
-        .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+        .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
         .await
         .expect("mapping");
     clock.advance(Duration::from_secs(301));
@@ -239,7 +239,7 @@ async fn stale_approve_deletes_request_and_its_mapping() {
     );
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -298,7 +298,7 @@ async fn stale_approve_survives_failing_mapping_delete() {
         .await
         .expect("create");
     inner
-        .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+        .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
         .await
         .expect("mapping");
     clock.advance(Duration::from_secs(301));
@@ -307,11 +307,14 @@ async fn stale_approve_survives_failing_mapping_delete() {
         .await
         .expect_err("expired — refuse");
 
-    assert!(matches!(err, ApproveError::Expired(_)), "not Store: {err:?}");
+    assert!(
+        matches!(err, ApproveError::Expired(_)),
+        "not Store: {err:?}"
+    );
     assert_eq!(err.exit_code(), 6);
     assert!(
         inner
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -337,7 +340,7 @@ async fn approve_kills_the_requests_mapping_whatever_the_operator_typed() {
         .await
         .expect("create");
     approvals
-        .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+        .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
         .await
         .expect("mapping");
 
@@ -346,7 +349,7 @@ async fn approve_kills_the_requests_mapping_whatever_the_operator_typed() {
         .expect("approve");
 
     assert!(grants
-        .check("harnessA", "docker restart", "machineA")
+        .check("agent1", "docker restart", "host1")
         .await
         .unwrap()
         .is_some());
@@ -378,7 +381,7 @@ async fn deny_journals_denial_with_motif_and_closes_request() {
     assert_eq!(decisions[0].grant_ttl, None);
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -425,7 +428,7 @@ async fn deny_stale_request_journals_expired_and_refuses() {
     assert_eq!(decisions[0].decided_by, "timeout");
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -438,7 +441,7 @@ async fn deny_with_changed_host_key_journals_invalidation_and_refuses() {
     let approvals = FakeApprovalStore::default();
     let logs = FakeLogStore::default();
     let mut request = fixture_request();
-    request.host_key = "ssh-ed25519 AAAA_OLD machineA".into();
+    request.host_key = "ssh-ed25519 AAAA_OLD host1".into();
     approvals
         .create(&request, Duration::from_secs(300))
         .await
@@ -448,7 +451,7 @@ async fn deny_with_changed_host_key_journals_invalidation_and_refuses() {
         &approvals,
         &logs,
         &deny_args(),
-        "ssh-ed25519 AAAA_NEW machineA",
+        "ssh-ed25519 AAAA_NEW host1",
         "operatorA",
     )
     .await
@@ -467,7 +470,7 @@ async fn deny_with_changed_host_key_journals_invalidation_and_refuses() {
     assert_eq!(decisions[0].reason, Some("host key changed".to_string()));
     assert!(
         approvals
-            .get("harnessA", "docker restart", "machineA")
+            .get("agent1", "docker restart", "host1")
             .await
             .unwrap()
             .is_none(),
@@ -487,7 +490,7 @@ async fn deny_kills_the_requests_mapping_whatever_the_operator_typed() {
         .await
         .expect("create");
     approvals
-        .mapping_create("b1c2-d3e4", "harnessA", "docker restart", "machineA")
+        .mapping_create("b1c2-d3e4", "agent1", "docker restart", "host1")
         .await
         .expect("mapping");
 

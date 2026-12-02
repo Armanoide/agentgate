@@ -35,8 +35,7 @@ mod tests {
     fn signing_a_body_verifies_against_the_registered_pubkey() {
         let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("keygen");
         let public = key.public_key();
-        let body =
-            br#"{"commande":"df -h","cible":"machineA","user":"agent","ts":1750000000}"#.to_vec();
+        let body = br#"{"command":"df -h","host":"host1","user":"agent","ts":1750000000}"#.to_vec();
 
         let header = signature_header(&key, &body, AUTH_NAMESPACE).expect("sign");
         let pem = BASE64.decode(header.trim()).expect("valid base64 header");

@@ -296,7 +296,7 @@ bao_ca_cert = "{d}/ca.crt"
         let provider = build_creds_provider(&cfg).expect("valid pems must construct");
         let start = std::time::Instant::now();
         let err = provider
-            .get_ssh_creds("machineA", "agent")
+            .get_ssh_creds("host1", "agent")
             .await
             .expect_err("dead vault must fail, not panic");
         let elapsed = start.elapsed();
@@ -360,7 +360,7 @@ bao_ca_cert = "{d}/ca.crt"
         let provider = build_creds_provider(&cfg).expect("provider must construct");
 
         let err = provider
-            .get_ssh_creds("machineA", "agent")
+            .get_ssh_creds("host1", "agent")
             .await
             .expect_err("HTTP 500 must yield an error, not a panic");
 

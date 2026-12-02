@@ -184,8 +184,8 @@ mod tests {
     fn request() -> ApprovalRequest {
         ApprovalRequest {
             id: None,
-            agent: "harnessA".into(),
-            target_host: "machineA".into(),
+            agent: "agent1".into(),
+            target_host: "host1".into(),
             family: "docker restart".into(),
             level: Level::L3,
             command_raw: "docker restart nginx".into(),

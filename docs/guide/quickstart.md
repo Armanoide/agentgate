@@ -37,14 +37,14 @@ redis_addr = "127.0.0.1:6379"
 signer_socket = "/run/agentgate/signer.sock"
 
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY harnessA"
-allowed_hosts = ["machineA"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_REPLACE_WITH_REAL_KEY agent1"
+allowed_hosts = ["host1"]
 allowed_families = ["docker restart", "systemctl restart"]
 
 [[hosts]]
-host = "machineA"
-host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY machineA"
+host = "host1"
+host_key = "ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY host1"
 ```
 
 The full key reference is in [gateway configuration](../configuration/gateway.md).
@@ -85,9 +85,9 @@ agentgate-signer /etc/agentgate/signer.toml
 An L1 read executes immediately:
 
 ```sh
-agentgate run "df -h" machineA \
+agentgate run "df -h" host1 \
   --gateway https://gateway.example:8443 \
-  --agent-key /home/harnessA/identity_ed25519 \
+  --agent-key /home/agent1/identity_ed25519 \
   --gateway-ca /etc/agentgate/gateway-ca.pem
 ```
 
@@ -134,9 +134,9 @@ Both forms download the tagged source into a scratch dir under `/tmp` (removed o
 
 ## MCP approval surface
 
-`agentgate-mcp` — an MCP server that exposes one tool, `run(commande, cible, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
+`agentgate-mcp` — an MCP server that exposes one tool, `run(command, host, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
 
-Enrollment is machine-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the machine-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate/config.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
+Enrollment is host-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the host-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate/config.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
 
 ```toml
 # ~/.config/agentgate/config.toml (Windows: %APPDATA%\agentgate\config.toml)
@@ -161,7 +161,7 @@ The global opencode config (`~/.config/opencode/opencode.json`) then only needs 
 }
 ```
 
-The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — advisory honesty, not authentication: what authenticates the call is the agent key's signature under the `agentgate-decision` namespace, so anyone holding that machine's key can decide under any `$USER` name. A hard per-operator identity boundary is open work.
+The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — advisory honesty, not authentication: what authenticates the call is the agent key's signature under the `agentgate-decision` namespace, so anyone holding that host's key can decide under any `$USER` name. A hard per-operator identity boundary is open work.
 
 The server reads the same env fallbacks (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without URL and key from any source, exit code 2.
 

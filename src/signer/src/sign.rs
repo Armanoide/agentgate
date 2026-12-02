@@ -86,19 +86,19 @@ mod tests {
 
     fn request() -> SignatureRequest {
         SignatureRequest {
-            agent: "harnessA".into(),
+            agent: "agent1".into(),
             family: "docker restart".into(),
-            target_host: "machineA".into(),
-            host_key: "ssh-ed25519 AAAA_TEST machineA".into(),
+            target_host: "host1".into(),
+            host_key: "ssh-ed25519 AAAA_TEST host1".into(),
             command_raw: "docker restart nginx".into(),
         }
     }
 
     fn grant_json() -> String {
         encode_grant(&Grant {
-            agent: "harnessA".into(),
+            agent: "agent1".into(),
             family: "docker restart".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
         })
     }
 
@@ -107,7 +107,7 @@ mod tests {
         let r = request();
         assert_eq!(
             String::from_utf8(payload(&r, 3600)),
-            Ok("agentgate-sign:v1\nagent=harnessA\nfamily=docker restart\ntarget_host=machineA\nhost_key=ssh-ed25519 AAAA_TEST machineA\ncommand=docker restart nginx\nttl=3600".to_string())
+            Ok("agentgate-sign:v1\nagent=agent1\nfamily=docker restart\ntarget_host=host1\nhost_key=ssh-ed25519 AAAA_TEST host1\ncommand=docker restart nginx\nttl=3600".to_string())
         );
     }
 
@@ -136,9 +136,9 @@ mod tests {
             ));
         }
         let other = encode_grant(&Grant {
-            agent: "harnessB".into(),
+            agent: "agent2".into(),
             family: "docker restart".into(),
-            target_host: "machineA".into(),
+            target_host: "host1".into(),
         });
         assert!(matches!(
             decide_grant(Some(1000), Some(&other), &r),

@@ -357,8 +357,8 @@ mod tests {
     fn command_record(i: usize) -> CommandRecord {
         CommandRecord {
             ts: ts(i as u64),
-            agent: "harnessA".to_string(),
-            target_host: "machineA".to_string(),
+            agent: "agent1".to_string(),
+            target_host: "host1".to_string(),
             level: Level::L1,
             family: "docker restart".to_string(),
             command_raw: format!("docker restart svc-{i}"),
@@ -371,8 +371,8 @@ mod tests {
     fn decision_record(i: usize) -> DecisionRecord {
         DecisionRecord {
             ts: ts(i as u64),
-            agent: "harnessA".to_string(),
-            target_host: "machineA".to_string(),
+            agent: "agent1".to_string(),
+            target_host: "host1".to_string(),
             family: "docker restart".to_string(),
             level: Level::L3,
             outcome: DecisionOutcome::Approved,
@@ -458,8 +458,8 @@ mod tests {
         let cmds = valid_commands();
         let inserted = CommandRecord {
             ts: ts(2),
-            agent: "harnessA".to_string(),
-            target_host: "machineA".to_string(),
+            agent: "agent1".to_string(),
+            target_host: "host1".to_string(),
             level: Level::L1,
             family: "docker restart".to_string(),
             command_raw: "docker restart svc-inserted".to_string(),

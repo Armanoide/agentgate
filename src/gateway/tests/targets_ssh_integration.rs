@@ -123,7 +123,7 @@ signer_socket = "/run/agentgate/signer.sock"
 
 fn command(target_host: &str, raw: &str) -> Command {
     Command {
-        agent: "harnessA".into(),
+        agent: "agent1".into(),
         target_host: target_host.into(),
         user: "agent".into(),
         raw: raw.into(),

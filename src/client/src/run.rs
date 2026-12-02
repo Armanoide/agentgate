@@ -18,14 +18,14 @@ use engine::wire::{
 
 /// Everything the client needs for one submission.
 pub struct RunArgs {
-    /// Gateway URL as passed (e.g. `https://machineB.local:8443`) — used as-is, no trailing slash added.
+    /// Gateway URL as passed (e.g. `https://host2.local:8443`) — used as-is, no trailing slash added.
     pub gateway: String,
     /// Path to the OpenSSH Ed25519 private key.
     pub agent_key: String,
     /// Path to a CA/self-signed gateway cert (PEM) to trust; `None` uses system roots.
     pub gateway_ca: Option<String>,
-    pub commande: String,
-    pub cible: String,
+    pub command: String,
+    pub host: String,
     /// Target unix user (the CLI defaults it to `agent`).
     pub user: String,
 }
@@ -125,8 +125,8 @@ fn signed_body(
         .map_err(|e| ClientError::Connexion(format!("cannot read system clock: {e}")))?
         .as_secs();
     let body = serde_json::to_vec(&SignedBody {
-        commande: args.commande.clone(),
-        cible: args.cible.clone(),
+        command: args.command.clone(),
+        host: args.host.clone(),
         user: args.user.clone(),
         ts,
     })
@@ -331,8 +331,8 @@ mod tests {
             gateway: "http://127.0.0.1:1".into(),
             agent_key: key.to_string_lossy().to_string(),
             gateway_ca: None,
-            commande: "id".into(),
-            cible: "machineA".into(),
+            command: "id".into(),
+            host: "host1".into(),
             user: "agent".into(),
         }
     }

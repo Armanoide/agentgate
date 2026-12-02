@@ -265,9 +265,9 @@ blacklist = ["shutdown", "reboot", "kill"]
 enforce_allowed_families = true
 
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_TEST harnessA"
-allowed_hosts = ["machineA"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
 allowed_families = ["df", "docker restart"]
 "#;
 
@@ -298,8 +298,8 @@ fn classification_output_feeds_the_policy_matrix() {
     for (command, has_grant, expected) in cases {
         let got = classify(command);
         let decision = cfg.evaluate(&PolicyCheck {
-            agent: "harnessA",
-            target_host: "machineA",
+            agent: "agent1",
+            target_host: "host1",
             family: &got.family,
             command,
             level: got.level,
@@ -327,9 +327,9 @@ blacklist = ["shutdown"]
 enforce_allowed_families = true
 
 [[agents]]
-name = "harnessA"
-public_key = "ssh-ed25519 AAAA_TEST harnessA"
-allowed_hosts = ["machineA"]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
 allowed_families = ["df", "docker ps"]
 "#;
     let cfg = GatewayConfig::from_toml(CONFIG_GRANT).expect("config must parse");
@@ -341,8 +341,8 @@ allowed_families = ["df", "docker ps"]
         let got = classify(command);
         assert_eq!(got.level, Level::L3, "{command} must be L3");
         let decision = cfg.evaluate(&PolicyCheck {
-            agent: "harnessA",
-            target_host: "machineA",
+            agent: "agent1",
+            target_host: "host1",
             family: &got.family,
             command,
             level: got.level,
