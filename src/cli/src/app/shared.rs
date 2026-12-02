@@ -7,7 +7,8 @@ use std::process::ExitCode;
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/agentgate/gateway.toml";
 
 /// The gateway's wire code for a backend store failure — the decision was
-/// refused because a store could not be reached, so nothing was placed.
+/// refused because a store could not be reached; nothing was reliably placed,
+/// a grant may already be live if the journal or delete failed after it.
 const STORE_FAILURE_CODE: i32 = 9;
 
 /// Flag wins; then $AGENTGATE_CONFIG; then the default mount. An empty
@@ -38,9 +39,9 @@ pub fn decided_by() -> Option<String> {
 
 /// The gateway's honest answer, mapped to exit codes — shared by approve and
 /// deny; the only difference is the success statut and how it prints. A store
-/// failure (`code_retour` 9) exits 9 and warns that nothing was placed; any
-/// other refusal exits 6 with the reason on stderr. An unexpected statut is an
-/// honest error, never a guess.
+/// failure (`code_retour` 9) exits 9 and warns that a grant may be live —
+/// nothing was reliably placed; any other refusal exits 6 with the reason on
+/// stderr. An unexpected statut is an honest error, never a guess.
 pub fn submit_decision(
     response: &DecisionResponse,
     success_statut: &str,
@@ -59,7 +60,7 @@ pub fn submit_decision(
         "refused" => {
             eprintln!("refused: {raison}");
             if response.code_retour == STORE_FAILURE_CODE {
-                eprintln!("warning: not placed — check stores");
+                eprintln!("warning: a grant may be live — check/revoke stores");
                 ExitCode::from(9)
             } else {
                 ExitCode::from(6)

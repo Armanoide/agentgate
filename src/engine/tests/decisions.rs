@@ -247,6 +247,82 @@ async fn stale_approve_deletes_request_and_its_mapping() {
     );
 }
 
+/// Store whose mapping delete always fails — the stale guard must still
+/// report Expired, not turn a closed request into a Store error.
+struct FailingMappingDelete(Arc<FakeApprovalStore>);
+
+#[async_trait]
+impl ApprovalStore for FailingMappingDelete {
+    async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError> {
+        self.0.create(request, ttl).await
+    }
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<(ApprovalRequest, bool)>, CoreError> {
+        self.0.get(agent, family, target_host).await
+    }
+    async fn delete(&self, agent: &str, family: &str, target_host: &str) -> Result<(), CoreError> {
+        self.0.delete(agent, family, target_host).await
+    }
+    async fn mapping_create(
+        &self,
+        id: &str,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<bool, CoreError> {
+        self.0.mapping_create(id, agent, family, target_host).await
+    }
+    async fn mapping_get(&self, id: &str) -> Result<Option<(String, String, String)>, CoreError> {
+        self.0.mapping_get(id).await
+    }
+    async fn mapping_delete(&self, _id: &str) -> Result<(), CoreError> {
+        Err(CoreError::RequestStore("redis down".into()))
+    }
+}
+
+#[tokio::test]
+async fn stale_approve_survives_failing_mapping_delete() {
+    let clock = Arc::new(FakeClock::default());
+    let inner = Arc::new(FakeApprovalStore::with_clock(clock.clone()));
+    let approvals = FailingMappingDelete(inner.clone());
+    let grants = FakeGrantStore::default();
+    let logs = FakeLogStore::default();
+    let mut request = fixture_request();
+    request.id = Some("a7f2-9c3d".into());
+    inner
+        .create(&request, Duration::from_secs(300))
+        .await
+        .expect("create");
+    inner
+        .mapping_create("a7f2-9c3d", "harnessA", "docker restart", "machineA")
+        .await
+        .expect("mapping");
+    clock.advance(Duration::from_secs(301));
+
+    let err = run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
+        .await
+        .expect_err("expired — refuse");
+
+    assert!(matches!(err, ApproveError::Expired(_)), "not Store: {err:?}");
+    assert_eq!(err.exit_code(), 6);
+    assert!(
+        inner
+            .get("harnessA", "docker restart", "machineA")
+            .await
+            .unwrap()
+            .is_none(),
+        "the request is closed despite the mapping failure"
+    );
+    assert!(
+        inner.mapping_get("a7f2-9c3d").await.unwrap().is_some(),
+        "the mapping lingers — harmless, the id-match guard refuses it"
+    );
+}
+
 /// A request that carries an id: approving its scope must kill the mapping
 /// too, or the dead id resolves to approve the next request on the scope.
 #[tokio::test]

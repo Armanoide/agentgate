@@ -62,7 +62,8 @@ struct CommandRequest {
 const AUTH_TIMESTAMP_WINDOW: u64 = 300;
 
 /// Wire code for a backend store failure on `/decision` — the front exits 9 and
-/// warns that nothing was placed; distinct from a policy refusal (6).
+/// warns that nothing was reliably placed (a grant may be live); distinct from a
+/// policy refusal (6).
 const STORE_FAILURE_CODE: i32 = 9;
 
 /// Response envelope: `statut` is the gateway outcome (executed/refused/pending/
@@ -474,14 +475,13 @@ async fn submit_command(
                                 .await
                             {
                                 // not closed → no fresh pending flow: the client
-                                // would wait for an approval that cannot exist
+                                // would wait for an approval that cannot exist; the
+                                // request is still open, so its id must stay resolvable
                                 tracing::warn!(stage = "approval request", error = %e, "stale request delete failed");
                                 stale_delete_failed = true;
-                            }
-                            // the dead request's id dies too — the id-match guard in
-                            // /decision already refuses a stale id, but clear the
-                            // mapping so dead ids do not linger on the scope
-                            if let Some(id) = &old.id {
+                            } else if let Some(id) = &old.id {
+                                // the id dies only once the request is really closed —
+                                // clear the mapping so dead ids do not linger on the scope
                                 if let Err(e) = state.requests.mapping_delete(id).await {
                                     tracing::warn!(stage = "request mapping", error = %e, "stale request mapping delete failed");
                                 }

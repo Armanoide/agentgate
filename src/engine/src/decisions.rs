@@ -79,13 +79,10 @@ async fn guard_request(
         .delete(&request.agent, &request.family, &request.target_host)
         .await
         .map_err(ApproveError::Store)?;
-    // The id dies with the request — a dead scope must not leave a live id
-    // that could resolve to approve the next request on the same scope.
+    // the request is already closed; a lingering mapping is harmless — the
+    // /decision id-match guard refuses stale ids, so never mask Expired
     if let Some(id) = &request.id {
-        approvals
-            .mapping_delete(id)
-            .await
-            .map_err(ApproveError::Store)?;
+        let _ = approvals.mapping_delete(id).await;
     }
     Err(ApproveError::Expired(action))
 }

@@ -1115,6 +1115,78 @@ async fn stale_request_journals_expired_and_repends_fresh() {
     assert!(rows.iter().all(|r| r.status == CommandStatus::Pending));
 }
 
+/// Store whose request delete always fails — the stale resubmit must not
+/// silently kill the mapping of a request that is still open.
+struct FailingDeleteApproval {
+    inner: Arc<FakeApprovalStore>,
+}
+
+#[async_trait::async_trait]
+impl ApprovalStore for FailingDeleteApproval {
+    async fn create(
+        &self,
+        request: &engine::model::ApprovalRequest,
+        ttl: Duration,
+    ) -> Result<bool, CoreError> {
+        self.inner.create(request, ttl).await
+    }
+    async fn get(
+        &self,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<Option<(engine::model::ApprovalRequest, bool)>, CoreError> {
+        self.inner.get(agent, family, target_host).await
+    }
+    async fn delete(&self, _agent: &str, _family: &str, _target_host: &str) -> Result<(), CoreError> {
+        Err(CoreError::RequestStore("redis down".into()))
+    }
+    async fn mapping_create(
+        &self,
+        id: &str,
+        agent: &str,
+        family: &str,
+        target_host: &str,
+    ) -> Result<bool, CoreError> {
+        self.inner.mapping_create(id, agent, family, target_host).await
+    }
+    async fn mapping_get(&self, id: &str) -> Result<Option<(String, String, String)>, CoreError> {
+        self.inner.mapping_get(id).await
+    }
+    async fn mapping_delete(&self, id: &str) -> Result<(), CoreError> {
+        self.inner.mapping_delete(id).await
+    }
+}
+
+#[tokio::test]
+async fn stale_resubmit_with_failing_delete_keeps_the_mapping() {
+    let pair = keypair();
+    let config = config_for("harnessA", &pair.public, &["machineA"], &["cat"]);
+    let clock = Arc::new(FakeClock::default());
+    let mut harness = harness_with_clock(config, clock.clone());
+    let body = request_body("cat /etc/passwd", "machineA", "agent");
+    let sig = sign(&pair.key, body.as_bytes());
+
+    let (_, first) = post(&harness, &body, Some(&sig)).await;
+    assert_eq!(first["code_retour"], 7);
+    let old_id = first["id"].as_str().expect("first id").to_string();
+
+    clock.advance(Duration::from_secs(301));
+    harness.state.requests = Arc::new(FailingDeleteApproval {
+        inner: harness.requests.clone(),
+    });
+    let (_, second) = post(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(second["statut"], "error");
+    assert_eq!(second["code_retour"], 9);
+    // the request could not be closed — its id must stay resolvable, the
+    // mapping delete must NOT have run after the failed delete
+    assert!(
+        harness.requests.mapping_get(&old_id).await.expect("get").is_some(),
+        "mapping survives a failed stale delete"
+    );
+}
+
 #[tokio::test]
 async fn host_key_change_journals_invalidation_and_repends_fresh() {
     let pair = keypair();
