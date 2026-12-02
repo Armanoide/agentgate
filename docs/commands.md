@@ -68,7 +68,7 @@ approved
 ```
 
 - `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request id no longer open — resubmit`, `missing operator identity`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host machineA not pinned in config — refusing`.
-- Gateway store failures arrive as `refused: backend error: <error>` followed by `warning: not placed — check stores` and exit 9 — nothing was reliably placed; a connection failure to the gateway also exits 9, a config/usage problem exits 2.
+- Gateway store failures arrive as `refused: backend error: <error>` followed by `warning: a grant may be live — check/revoke stores` and exit 9 — a grant may be live; a connection failure to the gateway also exits 9, a config/usage problem exits 2.
 
 ## agentgate deny
 
