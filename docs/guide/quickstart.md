@@ -94,7 +94,7 @@ agentgate run "df -h" machineA \
 - `--gateway` may come from `$AGENTGATE_GATEWAY_URL`; `--agent-key` from `$AGENTGATE_AGENT_KEY`; `--gateway-ca` from `$AGENTGATE_GATEWAY_CA` (applies to https:// URLs only; omit it to trust system roots).
 - `--user` selects the target Unix user (default `agent`).
 - The agent key must be owner-only (`chmod 600`) and Ed25519 — the client refuses anything else.
-- Every value also resolves from a **client config file** (`gateway_url`, `agent_key`, optional `gateway_ca`): pass `--config <path>` on `approve`/`deny`, or set `$AGENTGATE_CONFIG`, or drop an `agentgate.toml` in `~/.config/` (Windows: `%APPDATA%`). Precedence per value: flag > env > file; a missing file is fine. This file is the client's own — never the gateway's `gateway.toml`.
+- Every value also resolves from a **client config file** (`gateway_url`, `agent_key`, optional `gateway_ca`): pass `--config <path>` on `approve`/`deny`, or set `$AGENTGATE_CONFIG`, or drop a `config.toml` in `~/.config/agentgate/` (Windows: `%APPDATA%\agentgate\config.toml`). Files in `~/.config` live in a per-tool folder — `~/.config/agentgate/config.toml`, not directly in the config root. Precedence per value: flag > env > file; a missing file is fine. This file is the client's own — never the gateway's `gateway.toml`.
 
 ## Approval flow
 
@@ -136,10 +136,10 @@ Both forms download the tagged source into a scratch dir under `/tmp` (removed o
 
 `agentgate-mcp` — an MCP server that exposes one tool, `run(commande, cible, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
 
-Enrollment is machine-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the machine-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
+Enrollment is machine-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the machine-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate/config.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
 
 ```toml
-# ~/.config/agentgate.toml
+# ~/.config/agentgate/config.toml (Windows: %APPDATA%\agentgate\config.toml)
 gateway_url = "https://<your-gateway-host>:8443"
 agent_key   = "<path/to/agent-key>"
 gateway_ca  = "<path/to/gateway-ca>"   # optional, https:// only — omit for plain HTTP

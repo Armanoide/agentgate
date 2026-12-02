@@ -52,7 +52,7 @@ fn config_path_from(flag: Option<&str>, env: Option<&str>, home_base: PathBuf) -
     nonempty(flag.map(str::to_string))
         .or_else(|| nonempty(env.map(str::to_string)))
         .map(PathBuf::from)
-        .unwrap_or_else(|| home_base.join("agentgate.toml"))
+        .unwrap_or_else(|| home_base.join("agentgate").join("config.toml"))
 }
 
 fn default_home_base() -> PathBuf {
@@ -172,7 +172,7 @@ mod tests {
         );
         assert_eq!(
             config_path_from(None, None, base.clone()),
-            PathBuf::from("/home/ops/.config/agentgate.toml")
+            PathBuf::from("/home/ops/.config/agentgate/config.toml")
         );
     }
 

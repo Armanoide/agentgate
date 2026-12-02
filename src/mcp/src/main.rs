@@ -15,7 +15,7 @@ fn resolve_env(name: &str) -> Option<String> {
 #[tokio::main]
 async fn main() -> ExitCode {
     // env wins, then the client config file ($AGENTGATE_CONFIG or
-    // ~/.config/agentgate.toml) — the gateway's serve config is never read.
+    // ~/.config/agentgate/config.toml) — the gateway's serve config is never read.
     let config = match client::resolve_client_config(None, None, None, None) {
         Ok(config) => config,
         Err(e) => {

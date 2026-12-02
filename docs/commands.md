@@ -59,7 +59,7 @@ agentgate approve a7f2-9c3d
 ```
 
 - Exactly one positional — the request id the gateway handed the agent. Any other count is a usage error (exit 2); the legacy `<agent> <family> <host>` scope form is gone.
-- Client config resolution per value: flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`--config` → `$AGENTGATE_CONFIG` → `~/.config/agentgate.toml`, Windows `%APPDATA%\agentgate.toml`). A missing file is fine; the gateway's `gateway.toml` is never read here.
+- Client config resolution per value: flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`--config` → `$AGENTGATE_CONFIG` → `~/.config/agentgate/config.toml`, per-tool folder convention; Windows `%APPDATA%\agentgate\config.toml`). A missing file is fine; the gateway's `gateway.toml` is never read here.
 - The body is signed under the `agentgate-decision` namespace with a fresh `ts`; `decided_by` comes from `$USER` (missing: `missing operator identity: set $USER`, exit 2).
 - Success output (stdout):
 
@@ -107,7 +107,7 @@ agentgate-signer /etc/agentgate/signer.toml
 | Variable | Used by | Purpose |
 |---|---|---|
 | `AGENTGATE_CONFIG` | `serve`, `agentgate-signer` | Gateway/signer config path when `--config` (or the signer's first argument) is absent. The CLI `serve` falls through to `/etc/agentgate/gateway.toml`; the signer has no default — empty means usage error. |
-| `AGENTGATE_CONFIG` | `run`, `approve`, `deny`, `agentgate-mcp` | Client config file path when no flag is given (else `~/.config/agentgate.toml`, Windows `%APPDATA%\agentgate.toml`) — carries `gateway_url`, `agent_key`, optional `gateway_ca`. Never the gateway's `gateway.toml`. |
+| `AGENTGATE_CONFIG` | `run`, `approve`, `deny`, `agentgate-mcp` | Client config file path when no flag is given (else `~/.config/agentgate/config.toml`, Windows `%APPDATA%\agentgate\config.toml`) — carries `gateway_url`, `agent_key`, optional `gateway_ca`. Never the gateway's `gateway.toml`. |
 | `AGENTGATE_GATEWAY_URL` | `run`, `approve`, `deny`, `agentgate-mcp` | Gateway URL when the flag/env chain needs a fallback to the client config file. |
 | `AGENTGATE_AGENT_KEY` | `run`, `approve`, `deny`, `agentgate-mcp` | Path to the agent's OpenSSH Ed25519 key. |
 | `AGENTGATE_GATEWAY_CA` | `run`, `approve`, `deny`, `agentgate-mcp` | PEM of the gateway certificate to trust; unset trusts system roots. https:// URLs only — ignored (with a warning) when the gateway URL is http://. |

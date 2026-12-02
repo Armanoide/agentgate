@@ -44,7 +44,7 @@ pub enum Commands {
         /// Request id (xxxx-xxxx) from the pending answer.
         #[arg(required = true)]
         id: String,
-        /// Path to the client TOML config (default: $AGENTGATE_CONFIG or ~/.config/agentgate.toml)
+        /// Path to the client TOML config (default: $AGENTGATE_CONFIG or ~/.config/agentgate/config.toml)
         #[arg(long)]
         config: Option<String>,
     },
@@ -57,7 +57,7 @@ pub enum Commands {
         /// The denial motif.
         #[arg(long)]
         reason: String,
-        /// Path to the client TOML config (default: $AGENTGATE_CONFIG or ~/.config/agentgate.toml)
+        /// Path to the client TOML config (default: $AGENTGATE_CONFIG or ~/.config/agentgate/config.toml)
         #[arg(long)]
         config: Option<String>,
     },
