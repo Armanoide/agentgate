@@ -4,7 +4,7 @@ Terse reference for the two binaries built by `cargo build --release`: `agentgat
 
 ## agentgate serve
 
-Boot the gateway daemon and serve the agent API over TLS.
+Boot the gateway daemon and serve the agent API over TLS (when configured) or plain HTTP.
 
 - `agentgate serve [--config <path>]`
 
@@ -14,8 +14,8 @@ AGENTGATE_CONFIG=/etc/agentgate/gateway.toml agentgate serve
 ```
 
 - Config resolution order: `--config` → `$AGENTGATE_CONFIG` → `/etc/agentgate/gateway.toml`. An empty value counts as missing and falls through to the next source.
-- TLS is mandatory at boot: `tls_cert` and `tls_key` must be set in the config — there is no plain-HTTP fallback. A missing one aborts with `tls_cert is required — the agent API serves TLS only` (same wording for `tls_key`).
-- On success the daemon logs `gateway serving` with its `listen` address and agent count, then blocks forever.
+- TLS is optional: `tls_cert` and `tls_key` both set → the agent API serves TLS; both absent → plain HTTP, logged with `gateway serving plain HTTP — trusted LAN only` (trusted LAN only, nothing else). Exactly one set aborts the boot with `tls_cert and tls_key must be set together — half a TLS config is refused` (fail-closed).
+- On success the daemon logs `gateway serving TLS` or `gateway serving plain HTTP — trusted LAN only` with its `listen` address and agent count, then blocks forever.
 - Any boot failure prints `gateway: <error>` on stderr and exits 1.
 
 ## agentgate run
@@ -32,7 +32,7 @@ agentgate run "df -h" machineA \
 ```
 
 - `<commande>` is the command text, `<cible>` the target host. `--user` selects the target Unix user (default `agent`).
-- Flag wins, env is the fallback: `--gateway` ← `$AGENTGATE_GATEWAY_URL`, `--agent-key` ← `$AGENTGATE_AGENT_KEY`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` (unset means system roots). Missing gateway URL or agent key: `missing gateway URL — pass --gateway or set $AGENTGATE_GATEWAY_URL` / `missing agent key — pass --agent-key or set $AGENTGATE_AGENT_KEY`, exit 2.
+- Flag wins, env is the fallback: `--gateway` ← `$AGENTGATE_GATEWAY_URL`, `--agent-key` ← `$AGENTGATE_AGENT_KEY`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` (https:// URLs only, unset means system roots). Missing gateway URL or agent key: `missing gateway URL — pass --gateway or set $AGENTGATE_GATEWAY_URL` / `missing agent key — pass --agent-key or set $AGENTGATE_AGENT_KEY`, exit 2.
 - The agent key must be an owner-only (`chmod 600`) OpenSSH Ed25519 key — the client refuses anything else, exit 2.
 - L1 read: the gateway answers `executed`, stdout carries the target command's output (secrets redacted) and the exit code is the target command's own.
 
@@ -112,7 +112,7 @@ agentgate-signer /etc/agentgate/signer.toml
 | `AGENTGATE_CONFIG` | `serve`, `approve`, `deny`, `agentgate-signer` | Config path when `--config` (or the signer's first argument) is absent. The CLI falls through to `/etc/agentgate/gateway.toml`; the signer has no default — empty means usage error. |
 | `AGENTGATE_GATEWAY_URL` | `run` | Gateway URL when `--gateway` is absent. |
 | `AGENTGATE_AGENT_KEY` | `run` | Path to the agent's OpenSSH Ed25519 key when `--agent-key` is absent. |
-| `AGENTGATE_GATEWAY_CA` | `run` | PEM of the gateway certificate to trust when `--gateway-ca` is absent; unset trusts system roots. |
+| `AGENTGATE_GATEWAY_CA` | `run` | PEM of the gateway certificate to trust when `--gateway-ca` is absent; unset trusts system roots. https:// URLs only — ignored (with a warning) when the gateway URL is http://. |
 | `USER` | `approve`, `deny` | Operator identity recorded in the decision journal. Missing or empty: `missing operator identity: set $USER`, exit 2. |
 
 ## Exit codes

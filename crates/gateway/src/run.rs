@@ -1,6 +1,7 @@
 //! Boot the gateway: load the versioned TOML config and serve the agent-facing
-//! API over TLS. Called by `agentgate serve`; `run()` never reads the process
-//! environment — the CLI layer resolves the config path.
+//! API over TLS when `tls_cert`/`tls_key` are set, plain HTTP when both are
+//! absent (trusted LAN only). Called by `agentgate serve`; `run()` never reads
+//! the process environment — the CLI layer resolves the config path.
 
 use crate::api::{router, AppState};
 use crate::auth::{parse_registered_keys, RegisteredKey};
@@ -12,6 +13,7 @@ use fakes::{
     FakeTargetExecutor,
 };
 use std::fs;
+use std::path::PathBuf;
 #[cfg(feature = "fake-backend")]
 use std::sync::Arc;
 
@@ -19,15 +21,7 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     tracing_subscriber::fmt().init();
 
     let config = load_config(config_path)?;
-    // TLS is the documented contract — no plain-HTTP fallback.
-    let tls_cert = config
-        .tls_cert
-        .clone()
-        .context("tls_cert is required — the agent API serves TLS only")?;
-    let tls_key = config
-        .tls_key
-        .clone()
-        .context("tls_key is required — the agent API serves TLS only")?;
+    let tls = pick_tls(&config)?;
 
     let keys = parse_registered_keys(&config)?;
     let state = wire(&config, keys)?;
@@ -35,23 +29,50 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     // Background hash-chain verification — read-only, enabled by default (3600s; 0 disables it).
     let _jobs = crate::jobs::spawn(&config, state.logs.clone());
 
-    let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls_cert, &tls_key)
-        .await
-        .with_context(|| format!("tls cert/key {}", tls_cert.display()))?;
     let listen: std::net::SocketAddr = config
         .listen
         .parse()
         .context("listen address must be host:port")?;
-    tracing::info!(
-        listen = %config.listen,
-        agents = config.agents.len(),
-        "gateway serving"
-    );
-    axum_server::bind_rustls(listen, tls)
-        .serve(router(state).into_make_service())
-        .await
-        .context("serve")?;
+
+    match tls {
+        Some((cert, key)) => {
+            let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert, &key)
+                .await
+                .with_context(|| format!("tls cert/key {}", cert.display()))?;
+            tracing::info!(
+                listen = %config.listen,
+                agents = config.agents.len(),
+                "gateway serving TLS"
+            );
+            axum_server::bind_rustls(listen, tls)
+                .serve(router(state).into_make_service())
+                .await
+                .context("serve")?;
+        }
+        None => {
+            tracing::warn!(
+                listen = %config.listen,
+                agents = config.agents.len(),
+                "gateway serving plain HTTP — trusted LAN only"
+            );
+            axum_server::bind(listen)
+                .serve(router(state).into_make_service())
+                .await
+                .context("serve")?;
+        }
+    }
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Fail-closed: exactly one of cert/key aborts the boot; plain HTTP only when neither is set (trusted LAN).
+fn pick_tls(config: &GatewayConfig) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+    match (&config.tls_cert, &config.tls_key) {
+        (Some(cert), Some(key)) => Ok(Some((cert.clone(), key.clone()))),
+        (None, None) => Ok(None),
+        _ => anyhow::bail!(
+            "tls_cert and tls_key must be set together — half a TLS config is refused"
+        ),
+    }
 }
 
 /// Ports behind the `fake-backend` feature: fakes only when explicitly built in.
@@ -192,5 +213,43 @@ host_key = "ssh-ed25519 AAAA_TEST machineB"
     #[test]
     fn missing_config_file_is_an_error() {
         assert!(load_config("/nonexistent/agentgate.toml").is_err());
+    }
+
+    fn config_with_tls(cert: &str, key: &str) -> GatewayConfig {
+        let extra = match (cert.is_empty(), key.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => format!("tls_cert = \"{cert}\"\n"),
+            (true, false) => format!("tls_key = \"{key}\"\n"),
+            _ => format!("tls_cert = \"{cert}\"\ntls_key = \"{key}\"\n"),
+        };
+        GatewayConfig::from_toml(&format!(
+            r#"listen = "127.0.0.1:8443"
+bao_addr = "https://127.0.0.1:8200"
+postgres_addr = "127.0.0.1:5432"
+redis_addr = "127.0.0.1:6379"
+signer_socket = "/run/agentgate/signer.sock"
+{extra}"#
+        ))
+        .expect("config must parse")
+    }
+
+    #[test]
+    fn pick_tls_neither_present_is_plain_http() {
+        assert!(pick_tls(&config_with_tls("", "")).unwrap().is_none());
+    }
+
+    #[test]
+    fn pick_tls_both_present_is_tls() {
+        let pair = pick_tls(&config_with_tls("/a.crt", "/a.key")).unwrap();
+        assert_eq!(
+            pair,
+            Some((PathBuf::from("/a.crt"), PathBuf::from("/a.key")))
+        );
+    }
+
+    #[test]
+    fn pick_tls_half_config_is_refused() {
+        assert!(pick_tls(&config_with_tls("/a.crt", "")).is_err());
+        assert!(pick_tls(&config_with_tls("", "/a.key")).is_err());
     }
 }

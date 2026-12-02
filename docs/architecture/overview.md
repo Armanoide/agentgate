@@ -4,7 +4,7 @@
 
 ```text
 agent (harnessA)                      gateway                          target (machineA)
-    │  HTTPS, signed body, ts          │                                  │
+    │  HTTP or TLS, signed body, ts    │                                  │
     ├──── POST /command ──────────────▶ classify L1/L2/L3              │
     │                                   ├─ forbidden/blacklist → refuse(6) │
     │                                   ├─ L1 clean ──────────── SSH creds ─ execute ─▶
@@ -13,7 +13,7 @@ agent (harnessA)                      gateway                          target (m
     ├──── poll POST /status ─────────▶ granted? pending? expired?     │
 ```
 
-1. **Agent → gateway.** The agent POSTs a JSON body `{commande, cible, user, ts}` over TLS, signed with its registered Ed25519 key (`X-Agent-Signature` header, sshsig namespace `agentgate-auth`). The embedded `ts` must be within 300 seconds of the gateway clock — a captured request cannot be replayed forever.
+1. **Agent → gateway.** The agent POSTs a JSON body `{commande, cible, user, ts}` over TLS when the gateway has TLS configured (plain HTTP — trusted LAN only — when it does not), signed with its registered Ed25519 key (`X-Agent-Signature` header, sshsig namespace `agentgate-auth`). The embedded `ts` must be within 300 seconds of the gateway clock — a captured request cannot be replayed forever.
 2. **Classification.** Pure, fail-closed logic maps the command text to a level and an operation family (`docker restart`, not `docker`). Only a table of *known reads* reaches L1; every write, unknown verb and ambiguous shell construct (`|`, `;`, `&`, `$()`, redirection) lands on L3.
 3. **Policy.** Forbidden patterns and the family blacklist refuse commands outright (exit 6) — before any approval request, so they can never be approved. The agent matrix checks (agent, host, family). L1 executes; L2/L3 with a valid grant execute; L2/L3 without one open an approval request (exit 7).
 4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`). Approval places a grant — (agent, family, host), 2-hour TTL, in Redis — and journals the decision. The waiting client re-submits `/command`; this time the grant is there, and the command executes.
@@ -24,7 +24,7 @@ agent (harnessA)                      gateway                          target (m
 | Crate | Responsibility |
 |---|---|
 | `engine` | Pure logic, zero I/O: command model, levels, exit codes, classification, forbidden patterns, policy, grant matching, hash chain, redaction, config types, the port traits. |
-| `gateway` | I/O adapters + API: TLS HTTP front (`/command`, `/status`), signature auth, OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
+| `gateway` | I/O adapters + API: HTTP/TLS front (`/command`, `/status`), signature auth, OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
 | `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Redis grant store, Redis approval-request store. |
 | `signer` | The enforcement point: a separate binary under a dedicated Unix user that answers signing requests over a Unix socket, only with a valid grant in Redis. |
 | `client` | The agent-facing library behind `agentgate run`: sign, POST, poll, wait, exit code. |

@@ -1,6 +1,6 @@
 //! The `run` subcommand: submit one command through the gateway.
 
-use client::{run as client_run, ClientError, RunArgs};
+use client::{drop_ca_for_http, run as client_run, ClientError, RunArgs};
 use std::process::ExitCode;
 
 use super::shared::resolve;
@@ -21,7 +21,7 @@ pub async fn run_command(
         eprintln!("missing agent key — pass --agent-key or set $AGENTGATE_AGENT_KEY");
         return ExitCode::from(2);
     };
-    let gateway_ca = resolve(gateway_ca, "AGENTGATE_GATEWAY_CA");
+    let gateway_ca = drop_ca_for_http(&gateway, resolve(gateway_ca, "AGENTGATE_GATEWAY_CA"));
     match client_run(&RunArgs {
         gateway,
         agent_key,

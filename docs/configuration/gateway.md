@@ -11,12 +11,19 @@ Reference for the file read by `agentgate serve`. The tracked, commented example
 | Key | Type | Validation |
 |---|---|---|
 | `listen` | string `host:port` | Parsed as a socket address at boot. |
-| `tls_cert` | path | **Required at boot** — the agent API serves TLS only, there is no plain-HTTP fallback. Path, not secret. |
-| `tls_key` | path | **Required at boot**, same rule. |
 | `bao_addr` | string URL | OpenBao address (e.g. `https://127.0.0.1:8200`). |
 | `postgres_addr` | string `host:port` | Postgres 16 journal. |
 | `redis_addr` | string `host:port` | Grants + approval requests. |
 | `signer_socket` | path | Unix socket of `agentgate-signer`. |
+
+## TLS (optional)
+
+| Key | Type | Validation |
+|---|---|---|
+| `tls_cert` | path | When set **with** `tls_key`, the agent API serves TLS. Path, not secret. |
+| `tls_key` | path | Same rule as `tls_cert`. |
+
+Both absent → the agent API serves plain HTTP — trusted LAN only, nothing else. Exactly one set → the boot aborts (fail-closed: half a TLS config is refused).
 
 ## Credentials provider
 

@@ -2,8 +2,9 @@
 # Copy to the deployment path and adjust addresses; nothing is hardcoded in the binary.
 
 listen = "127.0.0.1:8443"
-# TLS for the agent-facing API — paths, not secrets. The gateway refuses to
-# start without both: there is no plain-HTTP fallback.
+# TLS for the agent-facing API — paths, not secrets. Optional: set both to
+# serve TLS (recommended); with neither the gateway serves plain HTTP — for a
+# trusted LAN only. Exactly one of the two aborts the boot (fail-closed).
 tls_cert = "/etc/agentgate/gateway.crt"
 tls_key = "/etc/agentgate/gateway.key"
 bao_addr = "https://127.0.0.1:8200"

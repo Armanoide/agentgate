@@ -24,7 +24,7 @@ async fn main() -> ExitCode {
         eprintln!("missing agent key — set $AGENTGATE_AGENT_KEY");
         return ExitCode::from(2);
     };
-    let gateway_ca = resolve_env("AGENTGATE_GATEWAY_CA");
+    let gateway_ca = client::drop_ca_for_http(&gateway_url, resolve_env("AGENTGATE_GATEWAY_CA"));
     let config_path = resolve_env("AGENTGATE_CONFIG").unwrap_or_else(|| DEFAULT_CONFIG_PATH.into());
 
     let config = match cli::load_config(&config_path) {

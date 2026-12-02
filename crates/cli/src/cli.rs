@@ -34,7 +34,7 @@ pub enum Commands {
         /// Path to the OpenSSH Ed25519 agent key (default: $AGENTGATE_AGENT_KEY)
         #[arg(long)]
         agent_key: Option<String>,
-        /// CA/self-signed gateway cert to trust (default: $AGENTGATE_GATEWAY_CA, else system roots)
+        /// CA/self-signed gateway cert to trust, https:// URLs only (default: $AGENTGATE_GATEWAY_CA, else system roots)
         #[arg(long)]
         gateway_ca: Option<String>,
     },

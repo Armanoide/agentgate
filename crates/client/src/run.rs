@@ -93,6 +93,22 @@ pub fn build_client(gateway_ca: Option<&str>) -> Result<reqwest::Client, ClientE
         .map_err(|e| ClientError::Connexion(format!("cannot build gateway client: {e}")))
 }
 
+/// Scheme-derived CA: for an http:// gateway the CA is inert — drop it with a warning;
+/// for https:// (and anything else) it is kept as-is.
+pub fn drop_ca_for_http(gateway: &str, ca: Option<String>) -> Option<String> {
+    let is_http = gateway.trim().to_lowercase().starts_with("http://");
+    if is_http {
+        if ca.is_some() {
+            eprintln!(
+                "warning: gateway URL is http:// — ignoring the gateway CA (https:// URLs only)"
+            );
+        }
+        None
+    } else {
+        ca
+    }
+}
+
 /// Fresh signed body for one POST — every attempt carries its own `ts`, so
 /// a long wait never replays a stale timestamp.
 fn signed_body(key: &PrivateKey, args: &RunArgs) -> Result<(Vec<u8>, String), ClientError> {
@@ -308,6 +324,28 @@ mod tests {
             "[waiting approval a7f2-9c3d]"
         );
         assert_eq!(waiting_line(None), "[waiting approval]");
+    }
+
+    #[test]
+    fn http_gateway_drops_the_ca_https_keeps_it() {
+        assert_eq!(
+            drop_ca_for_http("http://gw:8443", Some("/ca.pem".into())),
+            None
+        );
+        assert_eq!(
+            drop_ca_for_http("HTTP://gw:8443", Some("/ca.pem".into())),
+            None
+        );
+        assert_eq!(
+            drop_ca_for_http("  http://gw:8443  ", Some("/ca.pem".into())),
+            None
+        );
+        assert_eq!(
+            drop_ca_for_http("https://gw:8443", Some("/ca.pem".into())).as_deref(),
+            Some("/ca.pem")
+        );
+        // None stays None — no warning, no panic
+        assert_eq!(drop_ca_for_http("http://gw:8443", None), None);
     }
 
     /// Poll script: instant sleeps, canned statuts — the loop logic without

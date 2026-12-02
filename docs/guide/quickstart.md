@@ -25,7 +25,7 @@ Three binaries come out of it:
 
 ## Configure the gateway
 
-Copy [`config/gateway.example.toml`](../../config/gateway.example.toml) and adjust the addresses. The five keys without defaults are mandatory: `listen`, `bao_addr`, `postgres_addr`, `redis_addr`, `signer_socket`. `tls_cert` and `tls_key` are mandatory at boot — the agent API serves TLS only, there is no plain-HTTP fallback.
+Copy [`config/gateway.example.toml`](../../config/gateway.example.toml) and adjust the addresses. The five keys without defaults are mandatory: `listen`, `bao_addr`, `postgres_addr`, `redis_addr`, `signer_socket`. TLS is optional: when `tls_cert` and `tls_key` are both set the agent API serves TLS (the example shows this, recommended for production); when both are absent it serves plain HTTP — trusted LAN only, nothing else. Exactly one of the two aborts the boot (fail-closed).
 
 ```toml
 listen = "127.0.0.1:8443"
@@ -91,7 +91,7 @@ agentgate run "df -h" machineA \
   --gateway-ca /etc/agentgate/gateway-ca.pem
 ```
 
-- `--gateway` may come from `$AGENTGATE_GATEWAY_URL`; `--agent-key` from `$AGENTGATE_AGENT_KEY`; `--gateway-ca` from `$AGENTGATE_GATEWAY_CA` (omit it to trust system roots).
+- `--gateway` may come from `$AGENTGATE_GATEWAY_URL`; `--agent-key` from `$AGENTGATE_AGENT_KEY`; `--gateway-ca` from `$AGENTGATE_GATEWAY_CA` (applies to https:// URLs only; omit it to trust system roots).
 - `--user` selects the target Unix user (default `agent`).
 - The agent key must be owner-only (`chmod 600`) and Ed25519 — the client refuses anything else.
 
@@ -157,7 +157,7 @@ Enrollment is machine-local in the global opencode config (`~/.config/opencode/o
 
 The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — the gateway trusts whatever the operator stamps in it.
 
-The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional); it refuses to start without them, exits with code 2. `AGENTGATE_CONFIG` selects the gateway config (default `/etc/agentgate/gateway.toml`).
+The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without the first two, exits with code 2. `AGENTGATE_CONFIG` selects the gateway config (default `/etc/agentgate/gateway.toml`).
 
 The key (`AGENTGATE_AGENT_KEY`) must be owner-only and Ed25519 — the client refuses anything else. The server is a thin façade: classification, grants, journal and enforcement stay gateway-side. An approval decided in the form is written through the same CLI approve/deny path (grant, journal, hash chain) — the TTL is the same 5 minutes as the CLI flow.
 
