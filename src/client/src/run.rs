@@ -1,7 +1,7 @@
 //! Submit one command through the gateway — thin glue over the wire contract.
 //! A pending approval blocks: the client prints `[waiting approval <id>]`
-//! and polls `/status` until the operator resolves, then relives today's
-//! manual retry — re-POST `/command` and let the grant execute it.
+//! and polls `/api/status` until the operator resolves, then relives today's
+//! manual retry — re-POST `/api/command` and let the grant execute it.
 
 use serde::Deserialize;
 use ssh_key::{Algorithm, PrivateKey};
@@ -55,7 +55,7 @@ pub fn load_key(path: &std::path::Path) -> Result<PrivateKey, ClientError> {
     Ok(key)
 }
 
-/// The `/status` poll answer — `granted` / `pending` / `expired` / `declined`
+/// The `/api/status` poll answer — `granted` / `pending` / `expired` / `declined`
 /// (a refused/error envelope also parses: extra fields are ignored).
 #[derive(Deserialize)]
 struct StatusResponse {
@@ -135,7 +135,7 @@ fn signed_body(
     Ok((body, header))
 }
 
-/// POST /command and parse the envelope.
+/// POST /api/command and parse the envelope.
 pub async fn post_command(
     client: &reqwest::Client,
     args: &RunArgs,
@@ -143,7 +143,7 @@ pub async fn post_command(
 ) -> Result<CommandResponse, ClientError> {
     let (body, header) = signed_body(key, args, AUTH_NAMESPACE)?;
     let resp = client
-        .post(format!("{}/command", args.gateway))
+        .post(format!("{}/api/command", args.gateway))
         .header("content-type", "application/json")
         .header("X-Agent-Signature", header)
         .body(body)
@@ -160,7 +160,7 @@ pub async fn post_command(
     })
 }
 
-/// One `/status` poll — same signed body shape as `/command`, its own
+/// One `/api/status` poll — same signed body shape as `/api/command`, its own
 /// namespace, fresh `ts`.
 async fn poll_status(
     client: &reqwest::Client,
@@ -169,7 +169,7 @@ async fn poll_status(
 ) -> Result<String, ClientError> {
     let (body, header) = signed_body(key, args, STATUS_NAMESPACE)?;
     let resp = client
-        .post(format!("{}/status", args.gateway))
+        .post(format!("{}/api/status", args.gateway))
         .header("content-type", "application/json")
         .header("X-Agent-Signature", header)
         .body(body)
@@ -187,7 +187,7 @@ async fn poll_status(
     Ok(parsed.statut)
 }
 
-/// POST `/decision` with a caller-built body — the operator's round-2 answer.
+/// POST `/api/decision` with a caller-built body — the operator's round-2 answer.
 /// Signs the body exactly as given (its `ts` is the caller's), POSTs once,
 /// parses the envelope. Never re-posts: the caller's flow decides.
 pub async fn post_decision(
@@ -200,7 +200,7 @@ pub async fn post_decision(
         .map_err(|e| ClientError::Usage(format!("cannot encode decision body: {e}")))?;
     let header = signature_header(key, &raw, DECISION_NAMESPACE)?;
     let resp = client
-        .post(format!("{gateway}/decision"))
+        .post(format!("{gateway}/api/decision"))
         .header("content-type", "application/json")
         .header("X-Agent-Signature", header)
         .body(raw)
@@ -235,7 +235,7 @@ where
             "pending" => continue,
             other => {
                 return Err(ClientError::Connexion(format!(
-                    "unexpected /status statut: {other}"
+                    "unexpected /api/status statut: {other}"
                 )))
             }
         }
@@ -282,7 +282,7 @@ pub async fn run(args: &RunArgs) -> Result<u8, ClientError> {
     .await?
     .as_str()
     {
-        // granted — relaunch /command exactly as a manual retry would; the
+        // granted — relaunch /api/command exactly as a manual retry would; the
         // gateway executes through the grant and this response is final.
         "granted" => {
             let parsed = post_command(&client, args, &key).await?;
@@ -454,7 +454,7 @@ mod tests {
     }
 
     /// A raw-socket fake gateway: canned bodies in order, paths recorded —
-    /// the whole run() flow incl. the second `/command` POST is real HTTP.
+    /// the whole run() flow incl. the second `/api/command` POST is real HTTP.
     async fn fake_gateway(
         bodies: Vec<&'static str>,
     ) -> (String, Arc<Mutex<Vec<String>>>, std::path::PathBuf) {
@@ -516,10 +516,10 @@ mod tests {
         let mut args = args(&key_path);
         args.gateway = gateway;
         let code = run(&args).await.expect("run must resolve");
-        assert_eq!(code, 0, "granted → second /command executes");
+        assert_eq!(code, 0, "granted → second /api/command executes");
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command", "/status", "/command"],
+            vec!["/api/command", "/api/status", "/api/command"],
             "pending → poll → relaunch, in order"
         );
         let _ = std::fs::remove_file(key_path);
@@ -537,7 +537,7 @@ mod tests {
         // the [approval declined] mark goes to stderr — the code is the proof here
         let code = run(&args).await.expect("declined resolves the wait");
         assert_eq!(code, 6);
-        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/status"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command", "/api/status"]);
         let _ = std::fs::remove_file(key_path);
     }
 
@@ -552,7 +552,7 @@ mod tests {
         args.gateway = gateway;
         let code = run(&args).await.expect("expired resolves the wait");
         assert_eq!(code, 7);
-        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/status"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command", "/api/status"]);
         let _ = std::fs::remove_file(key_path);
     }
 
@@ -577,7 +577,7 @@ mod tests {
             .expect("decision posted");
         assert_eq!(resp.statut, "granted");
         assert_eq!(resp.code_retour, 0);
-        assert_eq!(*seen.lock().unwrap(), vec!["/decision"], "posted once");
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/decision"], "posted once");
         let _ = std::fs::remove_file(key_path);
     }
 
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(run(&args).await.expect("L1-style run"), 0);
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command"],
+            vec!["/api/command"],
             "no poll, no relaunch"
         );
         let _ = std::fs::remove_file(key_path);

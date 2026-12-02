@@ -1,4 +1,4 @@
-//! `POST /command` route wiring.
+//! `POST /api/command` route wiring.
 use super::controller::submit_command;
 use crate::api::shared::AppState;
 use axum::{routing::post, Router};

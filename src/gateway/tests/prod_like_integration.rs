@@ -31,8 +31,9 @@ use db::{build_approval_store, build_grant_store, build_log_store};
 use engine::config::GatewayConfig;
 use engine::hash_chain::GENESIS_HASH;
 use engine::model::{Grant, Level};
-use gateway::api::{router, AppState};
+use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
+use gateway::http_server::router;
 use rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use std::path::{Path, PathBuf};
@@ -368,7 +369,7 @@ async fn post_command(
 ) -> (StatusCode, serde_json::Value) {
     let request = Request::builder()
         .method("POST")
-        .uri("/command")
+        .uri("/api/command")
         .header("content-type", "application/json")
         .header("X-Agent-Signature", signature)
         .body(Body::from(body.to_string()))

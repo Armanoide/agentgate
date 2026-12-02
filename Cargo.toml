@@ -29,6 +29,7 @@ base64 = "0.22"
 chrono = "0.4"
 libc = "0.2"
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", default-features = false, features = ["trace"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 redis = { version = "1.8", features = ["tokio-comp"] }
 regex = "1"

@@ -1,4 +1,4 @@
-//! The `deny` subcommand: POST `/decision` with the request id and the motif
+//! The `deny` subcommand: POST `/api/decision` with the request id and the motif
 //! — the gateway journals the denial and closes the ask. The CLI never reads
 //! the stores; the legacy 3-positional scope form is dropped.
 

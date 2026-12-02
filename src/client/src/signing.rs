@@ -47,7 +47,7 @@ mod tests {
         public
             .verify(AUTH_NAMESPACE, &body, &sig)
             .expect("signature must verify against the registered key");
-        // a signature made for /command must not verify under another namespace
+        // a signature made for /api/command must not verify under another namespace
         public
             .verify(STATUS_NAMESPACE, &body, &sig)
             .expect_err("namespace mismatch must not verify");

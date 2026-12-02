@@ -1,4 +1,4 @@
-//! `POST /command` — the agent submission resource.
+//! `POST /api/command` — the agent submission resource.
 
 mod controller;
 mod pending;

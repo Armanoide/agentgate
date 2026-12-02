@@ -1,4 +1,4 @@
-//! `POST /status` — the client's approval poll.
+//! `POST /api/status` — the client's approval poll.
 
 mod controller;
 mod route;

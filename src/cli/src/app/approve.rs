@@ -1,4 +1,4 @@
-//! The `approve` subcommand: POST `/decision` with the request id — the
+//! The `approve` subcommand: POST `/api/decision` with the request id — the
 //! gateway resolves the scope, guards the pin and places the grant. The CLI
 //! never reads the stores; the legacy 3-positional scope form is dropped.
 

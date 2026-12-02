@@ -1,4 +1,4 @@
-//! Round-2 flow against the in-process router: `POST /decision` resolves the
+//! Round-2 flow against the in-process router: `POST /api/decision` resolves the
 //! id gateway-side and runs the engine's approve/deny — clients never touch
 //! the stores. Each test signs real requests with a real generated key under
 //! the DECISION_NAMESPACE.
@@ -15,8 +15,9 @@ use fakes::{
     FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
     FakeSignerClient, FakeTargetExecutor,
 };
-use gateway::api::{router, AppState};
+use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
+use gateway::http_server::router;
 use rand_core::OsRng;
 use serde_json::Value;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
@@ -123,7 +124,7 @@ fn post_decision<'a>(
     body: &'a str,
     signature: Option<&'a str>,
 ) -> impl std::future::Future<Output = (StatusCode, Value)> + 'a {
-    post_json(harness, "/decision", body, signature)
+    post_json(harness, "/api/decision", body, signature)
 }
 
 fn current_ts() -> u64 {
@@ -151,7 +152,7 @@ async fn open_request(harness: &Harness, pair: &(PrivateKey, String)) -> String 
         current_ts()
     );
     let sig = sign_ns(&pair.0, body.as_bytes(), AUTH_NAMESPACE);
-    let (_, json) = post_json(harness, "/command", &body, Some(&sig)).await;
+    let (_, json) = post_json(harness, "/api/command", &body, Some(&sig)).await;
     assert_eq!(json["statut"], "pending", "{json}");
     json["id"]
         .as_str()
@@ -367,7 +368,7 @@ async fn approve_refused_when_the_open_request_is_already_gone() {
 #[tokio::test]
 async fn unpinned_host_is_refused_before_any_grant() {
     let pair = keypair();
-    // host1 allowed but never pinned — /command opens the ask with an
+    // host1 allowed but never pinned — /api/command opens the ask with an
     // empty host_key, the decision must refuse at the pin check, fail-closed
     let harness = harness_with_clock(
         config_for("agent1", &pair.1, false),
@@ -398,7 +399,7 @@ async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
     );
     let id = open_request(&harness, &pair).await;
 
-    // wrong namespace — a /command or /status capture must not decide
+    // wrong namespace — a /api/command or /api/status capture must not decide
     let body = decision_body(&id, "approve", "operatorA", None);
     let auth_sig = sign_ns(&pair.0, body.as_bytes(), AUTH_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&auth_sig)).await;

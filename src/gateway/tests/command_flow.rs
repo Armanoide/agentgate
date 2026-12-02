@@ -16,8 +16,9 @@ use fakes::{
     Clock, FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
     FakeSignerClient, FakeTargetExecutor, SystemClock,
 };
-use gateway::api::{router, AppState};
+use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, STATUS_NAMESPACE};
+use gateway::http_server::router;
 use rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use std::sync::Arc;
@@ -42,7 +43,7 @@ fn sign(key: &PrivateKey, body: &[u8]) -> String {
     BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
 }
 
-/// `/status` carries its own namespace — a `/command` capture must not replay.
+/// `/api/status` carries its own namespace — a `/api/command` capture must not replay.
 fn sign_status(key: &PrivateKey, body: &[u8]) -> String {
     let sig = key
         .sign(STATUS_NAMESPACE, HashAlg::Sha256, body)
@@ -173,7 +174,7 @@ async fn post(
 ) -> (StatusCode, serde_json::Value) {
     let mut builder = Request::builder()
         .method("POST")
-        .uri("/command")
+        .uri("/api/command")
         .header("content-type", "application/json");
     if let Some(sig) = signature {
         builder = builder.header("X-Agent-Signature", sig);
@@ -198,7 +199,7 @@ async fn post_status(
 ) -> (StatusCode, serde_json::Value) {
     let mut builder = Request::builder()
         .method("POST")
-        .uri("/status")
+        .uri("/api/status")
         .header("content-type", "application/json");
     if let Some(sig) = signature {
         builder = builder.header("X-Agent-Signature", sig);
@@ -1456,7 +1457,7 @@ async fn status_declined_after_resolution_not_double_resolvable() {
         .await
         .expect("mapping delete");
 
-    // /status now answers granted (the poll's release), and the id is dead
+    // /api/status now answers granted (the poll's release), and the id is dead
     let status_sig = sign_status(&pair.key, body.as_bytes());
     let (_, json) = post_status(&harness, &body, Some(&status_sig)).await;
     assert_eq!(json["statut"], "granted");
@@ -1486,7 +1487,7 @@ async fn status_refuses_missing_header_wrong_key_and_command_namespace() {
     let (_, json) = post_status(&harness, &body, Some(&sig)).await;
     assert_eq!(json["statut"], "refused");
 
-    // a captured /command body+signature must not replay onto /status
+    // a captured /api/command body+signature must not replay onto /api/status
     let command_sig = sign(&pair.key, body.as_bytes());
     let (_, json) = post_status(&harness, &body, Some(&command_sig)).await;
     assert_eq!(json["statut"], "refused", "namespace mismatch is refused");
@@ -1527,6 +1528,6 @@ async fn status_granted_wins_when_grant_and_open_request_coexist() {
     assert_eq!(json["statut"], "granted", "grant outranks the open request");
     assert!(
         harness.logs.decisions().is_empty(),
-        "/status is read-only — nothing journaled"
+        "/api/status is read-only — nothing journaled"
     );
 }

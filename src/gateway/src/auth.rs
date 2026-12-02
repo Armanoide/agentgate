@@ -9,8 +9,8 @@ use ssh_key::{PublicKey, SshSig};
 
 /// Namespace agents sign under — fixed by the contract, never configurable;
 /// re-exported so tests and the client share the wire contract. Each endpoint
-/// verifies under its own namespace — a captured `/command` signature must
-/// never replay onto `/status` or `/decision`.
+/// verifies under its own namespace — a captured `/api/command` signature must
+/// never replay onto `/api/status` or `/api/decision`.
 pub use engine::wire::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
 
 /// One registered agent: its OpenSSH public key and the name to report.

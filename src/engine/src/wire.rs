@@ -33,7 +33,7 @@ pub enum DecisionKind {
     Deny,
 }
 
-/// `POST /decision` body — the request id is the only scope form; the
+/// `POST /api/decision` body — the request id is the only scope form; the
 /// gateway resolves it against the open request, the client never does.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DecisionRequest {
@@ -41,11 +41,11 @@ pub struct DecisionRequest {
     pub decision: DecisionKind,
     pub decided_by: String,
     pub reason: Option<String>,
-    /// Unix seconds embedded in the signed body — same freshness proof as `/command`.
+    /// Unix seconds embedded in the signed body — same freshness proof as `/api/command`.
     pub ts: u64,
 }
 
-/// The gateway's answer to `/decision` — `statut` is granted/denied/expired/
+/// The gateway's answer to `/api/decision` — `statut` is granted/denied/expired/
 /// refused; `code_retour` is required: a malformed envelope must not parse as 0.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DecisionResponse {

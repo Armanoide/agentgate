@@ -1,7 +1,7 @@
 //! `agentgate-mcp` — stdio MCP server exposing the `run` tool. Composition
 //! root only: client config (flag-free — env > client TOML file) + the gateway
 //! client, then serve. No stores, no gateway.toml: round 2 goes through
-//! `/decision`. Diagnostics go to stderr — stdout is the MCP channel and
+//! `/api/decision`. Diagnostics go to stderr — stdout is the MCP channel and
 //! must carry protocol frames only.
 
 use agentgate_mcp::{AgentGateMcp, Gateway};

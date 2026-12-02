@@ -1,5 +1,5 @@
 //! The approve/deny flows, moved out of the CLI so every front (gateway
-//! `/decision`, and nothing else) places grants through one guarded path:
+//! `/api/decision`, and nothing else) places grants through one guarded path:
 //! re-validate the open request, place the grant or journal the denial,
 //! close the ask — fail-closed.
 
@@ -80,7 +80,7 @@ async fn guard_request(
         .await
         .map_err(ApproveError::Store)?;
     // the request is already closed; a lingering mapping is harmless — the
-    // /decision id-match guard refuses stale ids, so never mask Expired
+    // /api/decision id-match guard refuses stale ids, so never mask Expired
     if let Some(id) = &request.id {
         let _ = approvals.mapping_delete(id).await;
     }

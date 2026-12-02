@@ -1,4 +1,4 @@
-//! `POST /status` controller — the client's approval poll.
+//! `POST /api/status` controller — the client's approval poll.
 use crate::api::shared::{auth::authenticate_request, execution_error, AppState};
 use crate::auth::STATUS_NAMESPACE;
 use axum::{
@@ -10,14 +10,14 @@ use axum::{
 use engine::classification::classify;
 use serde::Serialize;
 
-/// The `/status` envelope — the polling client only needs the statut.
+/// The `/api/status` envelope — the polling client only needs the statut.
 #[derive(Serialize)]
 struct StatusResponse {
     statut: &'static str,
 }
 
-/// `POST /status` — the client's approval poll. Same signed body shape as
-/// `/command` but its own namespace (no cross-endpoint replay), read-only:
+/// `POST /api/status` — the client's approval poll. Same signed body shape as
+/// `/api/command` but its own namespace (no cross-endpoint replay), read-only:
 /// granted (grant present) > pending (open request) > expired (open but
 /// lapsed) > declined (nothing open). Nothing is journaled.
 pub(crate) async fn get_status(
@@ -31,7 +31,7 @@ pub(crate) async fn get_status(
     };
 
     let classification = classify(&req.command);
-    // fail-closed like /command — a store failure is an error, never "declined"
+    // fail-closed like /api/command — a store failure is an error, never "declined"
     match state
         .grants
         .check(&agent, &classification.family, &req.host)

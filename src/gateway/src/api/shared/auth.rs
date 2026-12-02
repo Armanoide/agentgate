@@ -1,5 +1,5 @@
-//! The signed-body gate shared by `/command` and `/status`,
-//! plus the freshness check `/decision` reuses.
+//! The signed-body gate shared by `/api/command` and `/api/status`,
+//! plus the freshness check `/api/decision` reuses.
 
 use super::{json_response, AppState, CommandRequest, CommandResponse};
 use crate::auth::authenticate;
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const AUTH_TIMESTAMP_WINDOW: u64 = 300;
 
 /// The signed-body freshness window — one clock check shared by every
-/// endpoint, so `/status` and `/decision` behave exactly like `/command`.
+/// endpoint, so `/api/status` and `/api/decision` behave exactly like `/api/command`.
 pub(crate) fn fresh_enough(signed_ts: u64) -> bool {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

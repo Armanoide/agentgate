@@ -1,4 +1,4 @@
-//! `POST /decision` controller — resolve the id to its scope, guard the pin,
+//! `POST /api/decision` controller — resolve the id to its scope, guard the pin,
 //! run the engine's approve/deny flow. Clients never touch the stores.
 
 use super::auth::{authenticate_decision_request, decision_response, STORE_FAILURE_CODE};

@@ -1,4 +1,4 @@
-//! `POST /decision` — the operator's round-2 answer on an open request.
+//! `POST /api/decision` — the operator's round-2 answer on an open request.
 
 mod auth;
 mod controller;

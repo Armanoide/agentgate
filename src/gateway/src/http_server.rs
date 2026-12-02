@@ -1,21 +1,21 @@
-//! Boot the gateway: load the versioned TOML config and serve the agent-facing
-//! API over TLS when `tls_cert`/`tls_key` are set, plain HTTP when both are
-//! absent (trusted LAN only). Called by `agentgate serve`; `run()` never reads
-//! the process environment — the CLI layer resolves the config path.
+//! Boot the gateway and assemble its HTTP surface: load the versioned TOML
+//! config and serve the agent-facing API under `/api` over TLS when
+//! `tls_cert`/`tls_key` are set, plain HTTP when both are absent (trusted
+//! LAN only). Called by `agentgate serve`; `run()` never reads the process
+//! environment — the CLI layer resolves the config path.
 
-use crate::api::{router, AppState};
-use crate::auth::{parse_registered_keys, RegisteredKey};
+use crate::api::{command, decision, status, AppState};
+use crate::auth::parse_registered_keys;
+use crate::wire::wire;
 use anyhow::Context;
+use axum::{http::StatusCode, Router};
 use engine::config::GatewayConfig;
-#[cfg(feature = "fake-backend")]
-use fakes::{
-    FakeApprovalStore, FakeCredsProvider, FakeGrantStore, FakeLogStore, FakeSignerClient,
-    FakeTargetExecutor,
-};
 use std::fs;
 use std::path::PathBuf;
-#[cfg(feature = "fake-backend")]
-use std::sync::Arc;
+use tower_http::trace::{
+    DefaultMakeSpan, DefaultOnFailure, DefaultOnRequest, DefaultOnResponse, TraceLayer,
+};
+use tracing::Level;
 
 pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     tracing_subscriber::fmt().init();
@@ -64,6 +64,31 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     Ok(std::process::ExitCode::SUCCESS)
 }
 
+/// The router — every endpoint under `/api`. In-process tests exercise this
+/// directly via tower oneshot; TLS is only for the real binary.
+pub fn router(state: AppState) -> Router {
+    let routes_api = Router::new()
+        .merge(command::routes())
+        .merge(status::routes())
+        .merge(decision::routes())
+        .with_state(state);
+    Router::new()
+        .nest("/api", routes_api)
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .on_request(DefaultOnRequest::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO))
+                .on_failure(DefaultOnFailure::new().level(Level::ERROR)),
+        )
+        .fallback(fallback)
+}
+
+/// Unmatched routes (e.g. the retired root paths) answer with a plain 404.
+async fn fallback() -> (StatusCode, &'static str) {
+    (StatusCode::NOT_FOUND, "Not Found")
+}
+
 /// Fail-closed: exactly one of cert/key aborts the boot; plain HTTP only when neither is set (trusted LAN).
 fn pick_tls(config: &GatewayConfig) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
     match (&config.tls_cert, &config.tls_key) {
@@ -73,43 +98,6 @@ fn pick_tls(config: &GatewayConfig) -> anyhow::Result<Option<(PathBuf, PathBuf)>
             "tls_cert and tls_key must be set together — half a TLS config is refused"
         ),
     }
-}
-
-/// Ports behind the `fake-backend` feature: fakes only when explicitly built in.
-#[cfg(feature = "fake-backend")]
-fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
-    Ok(AppState {
-        config: config.clone(),
-        keys,
-        creds: Arc::new(FakeCredsProvider),
-        targets: Arc::new(FakeTargetExecutor),
-        logs: Arc::new(FakeLogStore::default()),
-        grants: Arc::new(FakeGrantStore::default()),
-        requests: Arc::new(FakeApprovalStore::default()),
-        signer: Arc::new(FakeSignerClient),
-    })
-}
-
-/// Real wiring, fail-closed: every adapter builds from config and a failure
-/// names the stage, not a generic refusal.
-#[cfg(not(feature = "fake-backend"))]
-fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::Result<AppState> {
-    let creds = crate::build_creds_provider(config).context("creds provider")?;
-    let targets = crate::build_target_executor(config).context("target executor")?;
-    let signer = crate::build_signer_client(config).context("signer client")?;
-    let grants = db::build_grant_store(config).context("grant store")?;
-    let requests = db::build_approval_store(config).context("approval store")?;
-    let logs = db::build_log_store(config).context("log store")?;
-    Ok(AppState {
-        config: config.clone(),
-        keys,
-        creds: std::sync::Arc::from(creds),
-        targets: std::sync::Arc::from(targets),
-        logs: std::sync::Arc::from(logs),
-        grants: std::sync::Arc::from(grants),
-        requests: std::sync::Arc::from(requests),
-        signer: std::sync::Arc::from(signer),
-    })
 }
 
 fn load_config(path: &str) -> anyhow::Result<GatewayConfig> {

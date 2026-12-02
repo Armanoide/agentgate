@@ -43,14 +43,14 @@ Approval wait — an L2/L3 command with no valid grant comes back `pending` and 
 ```
 
 - The id is 4+4 hex, assigned by the gateway (the line reads `[waiting approval]` when no id is present).
-- The client then polls `POST /status` every 750 ms until the operator resolves:
-  - `granted` → re-submits `/command`, the gateway executes through the grant, output is printed, exit code is the target's;
+- The client then polls `POST /api/status` every 750 ms until the operator resolves:
+  - `granted` → re-submits `/api/command`, the gateway executes through the grant, output is printed, exit code is the target's;
   - `declined` → stderr `[approval declined]`, exit 6;
   - `expired` (nobody answered within the request's 5-minute TTL) → stderr `[approval request expired]`, exit 7.
 
 ## agentgate approve
 
-Approve an open approval request: POST `/decision` with the request id — the gateway resolves the id to its scope, guards the host pin, places a grant for (agent, family, host) with a 2-hour TTL and journals the decision under `decided_by`. The CLI never opens Redis or Postgres.
+Approve an open approval request: POST `/api/decision` with the request id — the gateway resolves the id to its scope, guards the host pin, places a grant for (agent, family, host) with a 2-hour TTL and journals the decision under `decided_by`. The CLI never opens Redis or Postgres.
 
 - `agentgate approve <request-id> [--config <path>]`
 
@@ -72,7 +72,7 @@ approved
 
 ## agentgate deny
 
-Deny an open approval request with a reason: POST `/decision` — the gateway journals the denial and closes the request. No grant is placed.
+Deny an open approval request with a reason: POST `/api/decision` — the gateway journals the denial and closes the request. No grant is placed.
 
 - `agentgate deny <request-id> --reason <motif> [--config <path>]`
 

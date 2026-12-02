@@ -5,18 +5,18 @@
 ```text
 agent (agent1)                      gateway                          target (host1)
     │  HTTP or TLS, signed body, ts    │                                  │
-    ├──── POST /command ──────────────▶ classify L1/L2/L3              │
+    ├──── POST /api/command ──────────▶ classify L1/L2/L3              │
     │                                   ├─ forbidden/blacklist → refuse(6) │
     │                                   ├─ L1 clean ──────────── SSH creds ─ execute ─▶
     │                                   ├─ L2/L3 + grant ─ ask signer ──── SSH creds ─ execute ─▶
     │  ◀── pending <id> (7) ──────────┤ no grant → open request       │
-    ├──── poll POST /status ─────────▶ granted? pending? expired?     │
+    ├──── poll POST /api/status ─────▶ granted? pending? expired?     │
 ```
 
 1. **Agent → gateway.** The agent POSTs a JSON body `{command, host, user, ts}` over TLS when the gateway has TLS configured (plain HTTP — trusted LAN only — when it does not), signed with its registered Ed25519 key (`X-Agent-Signature` header, sshsig namespace `agentgate-auth`). The embedded `ts` must be within 300 seconds of the gateway clock — a captured request cannot be replayed forever.
 2. **Classification.** Pure, fail-closed logic maps the command text to a level and an operation family (`docker restart`, not `docker`). Only a table of *known reads* reaches L1; every write, unknown verb and ambiguous shell construct (`|`, `;`, `&`, `$()`, redirection) lands on L3.
 3. **Policy.** Forbidden patterns and the family blacklist refuse commands outright (exit 6) — before any approval request, so they can never be approved. The agent matrix checks (agent, host, family). L1 executes; L2/L3 with a valid grant execute; L2/L3 without one open an approval request (exit 7).
-4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`) or the MCP form — both POST `/decision` to the gateway, which resolves the id, guards the host pin and runs the flow. Approval places a grant — (agent, family, host), 2-hour TTL, in Redis — and journals the decision. The waiting client re-submits `/command`; this time the grant is there, and the command executes. The call authenticates by the agent key's signature under the `agentgate-decision` namespace; `decided_by` is self-reported by the front — an honesty boundary, not yet a hard per-operator one.
+4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`) or the MCP form — both POST `/api/decision` to the gateway, which resolves the id, guards the host pin and runs the flow. Approval places a grant — (agent, family, host), 2-hour TTL, in Redis — and journals the decision. The waiting client re-submits `/api/command`; this time the grant is there, and the command executes. The call authenticates by the agent key's signature under the `agentgate-decision` namespace; `decided_by` is self-reported by the front — an honesty boundary, not yet a hard per-operator one.
 5. **Execution.** The gateway obtains throwaway SSH credentials (OpenBao-signed certificate, 10-minute TTL) and connects to the target as user `agent`, accepting only the pinned host key. Output is redacted (PEM blocks, tokens, `password=`/`token=` values) before it goes back to the agent.
 
 ## The seven crates
@@ -24,11 +24,11 @@ agent (agent1)                      gateway                          target (hos
 | Crate | Responsibility |
 |---|---|
 | `engine` | Pure logic, zero I/O: command model, levels, exit codes, classification, forbidden patterns, policy, grant matching, hash chain, redaction, config types, the approve/deny decision flows (`decisions`), the port traits. |
-| `gateway` | I/O adapters + API: HTTP/TLS front (`/command`, `/status`, `/decision`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
+| `gateway` | I/O adapters + API: HTTP/TLS front (`/api/command`, `/api/status`, `/api/decision`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
 | `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Redis grant store, Redis approval-request store. |
 | `signer` | The enforcement point: a separate binary under a dedicated Unix user that answers signing requests over a Unix socket, only with a valid grant in Redis. |
-| `client` | The agent-facing library behind `agentgate run`: sign, POST (`/command`, `/status`, `/decision`), poll, wait, exit code; client config resolution (flag > env > file). |
-| `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` / `identity` — approve/deny POST `/decision`, the CLI never touches the stores. Honest exit codes. |
+| `client` | The agent-facing library behind `agentgate run`: sign, POST (`/api/command`, `/api/status`, `/api/decision`), poll, wait, exit code; client config resolution (flag > env > file). |
+| `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` / `identity` — approve/deny POST `/api/decision`, the CLI never touches the stores. Honest exit codes. |
 | `fakes` | In-memory fakes for every port — the whole flow runs in tests without Postgres, Redis, OpenBao or SSH. |
 
 ## Ports & adapters

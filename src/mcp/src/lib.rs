@@ -1,12 +1,12 @@
 //! `agentgate-mcp` — MCP front for the command-run flow. Thin framing only:
 //! classification, grants and enforcement stay gateway-side; the approval
-//! answer POSTs `/decision` — the MCP never touches stores or gateway config.
+//! answer POSTs `/api/decision` — the MCP never touches stores or gateway config.
 //!
 //! The approval dialog uses the modern MRTR pattern (protocol `2026-07-28`):
-//! round 1 POSTs `/command`; a `pending` envelope answers `inputRequired`
+//! round 1 POSTs `/api/command`; a `pending` envelope answers `inputRequired`
 //! with one form elicitation (approve/deny) plus an HMAC-sealed `requestState`.
 //! The client renders the form and retries; round 2 verifies the state, then
-//! POSTs `/decision` and re-POSTs `/command` (approve) or reports the denial.
+//! POSTs `/api/decision` and re-POSTs `/api/command` (approve) or reports the denial.
 
 use rmcp::{
     model::{
@@ -57,7 +57,7 @@ pub struct Pending {
     pub user: String,
 }
 
-/// One POST path to the gateway. `client::run` blocks on `/status` polling and
+/// One POST path to the gateway. `client::run` blocks on `/api/status` polling and
 /// prints to stdout — both fatal inside a stdio MCP server — so this is the
 /// same wire shape minus the wait, delegating signing and parsing to `client`.
 pub struct Gateway {
@@ -71,7 +71,7 @@ impl Gateway {
         Self { http, url, key }
     }
 
-    /// POST `/command` once and return the envelope — no wait, no printing.
+    /// POST `/api/command` once and return the envelope — no wait, no printing.
     pub async fn post_command(
         &self,
         args: &RunToolParams,
@@ -89,7 +89,7 @@ impl Gateway {
         Ok(client::post_command(&self.http, &run_args, &self.key).await?)
     }
 
-    /// POST `/decision` once — the operator's round-2 answer, gateway-side
+    /// POST `/api/decision` once — the operator's round-2 answer, gateway-side
     /// resolved. No store access here, ever.
     pub async fn post_decision(
         &self,
@@ -100,7 +100,7 @@ impl Gateway {
 }
 
 /// The MCP server: one `run` tool over the gateway — round 2 answers go
-/// through `/decision`, so no stores and no gateway config live here.
+/// through `/api/decision`, so no stores and no gateway config live here.
 pub struct AgentGateMcp {
     gateway: Gateway,
     codec: RequestStateCodec,
@@ -192,7 +192,7 @@ impl AgentGateMcp {
     }
 
     /// Round 2: verify the echoed state, read the decision, answer through the
-    /// gateway's `/decision` endpoint (guard, pin and TTL enforced there).
+    /// gateway's `/api/decision` endpoint (guard, pin and TTL enforced there).
     async fn answer(
         &self,
         sealed: &str,
@@ -244,7 +244,7 @@ impl AgentGateMcp {
             }
             other => {
                 return Err(ErrorData::internal_error(
-                    format!("unexpected /decision statut: {other}"),
+                    format!("unexpected /api/decision statut: {other}"),
                     None,
                 ))
             }
@@ -294,7 +294,7 @@ impl AgentGateMcp {
                 None,
             )),
             other => Err(ErrorData::internal_error(
-                format!("unexpected /decision statut: {other}"),
+                format!("unexpected /api/decision statut: {other}"),
                 None,
             )),
         }
@@ -548,7 +548,7 @@ mod tests {
         let CallToolResponse::InputRequired(input_required) = response else {
             panic!("pending must open the form");
         };
-        assert_eq!(*seen.lock().unwrap(), vec!["/command"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command"]);
         let requests = input_required.input_requests.expect("input requests");
         let InputRequest::Elicitation(elicit) = requests.get(FORM_KEY).expect("form request")
         else {
@@ -587,7 +587,7 @@ mod tests {
             .await
             .expect("round 1");
         assert_eq!(text_of(&response), "uid=1000(agent)");
-        assert_eq!(*seen.lock().unwrap(), vec!["/command"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command"]);
         let _ = std::fs::remove_file(key);
     }
 
@@ -631,8 +631,8 @@ mod tests {
         assert_eq!(text_of(&response), "restarted");
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command", "/decision", "/command"],
-            "answer goes through /decision, then the granted re-submit"
+            vec!["/api/command", "/api/decision", "/api/command"],
+            "answer goes through /api/decision, then the granted re-submit"
         );
         let _ = std::fs::remove_file(key);
     }
@@ -652,7 +652,7 @@ mod tests {
             .expect("round 2");
 
         assert!(text_of(&response).starts_with("denied:"));
-        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/decision"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command", "/api/decision"]);
         let _ = std::fs::remove_file(key);
     }
 
@@ -677,7 +677,7 @@ mod tests {
 
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command", "/decision"],
+            vec!["/api/command", "/api/decision"],
             "cancel posts a deny decision"
         );
         let _ = std::fs::remove_file(key);
@@ -708,7 +708,7 @@ mod tests {
 
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command", "/decision"],
+            vec!["/api/command", "/api/decision"],
             "unreadable decision posts a deny"
         );
         let _ = std::fs::remove_file(key);
@@ -730,7 +730,7 @@ mod tests {
 
         assert!(err.message.contains("expired"), "honest text: {err:?}");
         // no re-submit after a refused decision
-        assert_eq!(*seen.lock().unwrap(), vec!["/command", "/decision"]);
+        assert_eq!(*seen.lock().unwrap(), vec!["/api/command", "/api/decision"]);
         let _ = std::fs::remove_file(key);
     }
 
@@ -780,8 +780,8 @@ mod tests {
         assert!(err.message.contains("missing operator identity"));
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["/command"],
-            "no /decision without an operator"
+            vec!["/api/command"],
+            "no /api/decision without an operator"
         );
         let _ = std::fs::remove_file(key_path);
     }
