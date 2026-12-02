@@ -22,7 +22,6 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ssh_key::PrivateKey;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::classification::classify;
 use engine::model::Level;
@@ -36,15 +35,6 @@ pub const TOOL_NAME: &str = "run";
 
 /// The key under which the approval form rides in `inputRequests`/`inputResponses`.
 pub const FORM_KEY: &str = "form";
-
-/// Unix seconds for the signed decision body — the gateway's freshness
-/// window judges it.
-fn now_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Tool arguments, as the agent sends them.
 #[derive(Debug, Deserialize)]
@@ -225,15 +215,8 @@ impl AgentGateMcp {
         };
         match decision {
             Some("approve") => self.approve(&pending).await,
-            // fail-closed: decline, cancel and anything unreadable are denials
-            _ => {
-                let reason = match elicit.action {
-                    ElicitationAction::Decline => "declined in approval dialog",
-                    ElicitationAction::Cancel => "cancelled in approval dialog",
-                    _ => "no readable decision — denied",
-                };
-                self.deny(&pending, reason).await
-            }
+            // fail-closed: an explicit deny or anything unreadable is a denial
+            other => self.deny(&pending, deny_reason(elicit.action, other)).await,
         }
     }
 
@@ -244,7 +227,7 @@ impl AgentGateMcp {
             decision: client::DecisionKind::Approve,
             decided_by: operator.to_string(),
             reason: None,
-            ts: now_ts(),
+            ts: client::now_ts(),
         };
         let answer = self
             .gateway
@@ -293,7 +276,7 @@ impl AgentGateMcp {
             decision: client::DecisionKind::Deny,
             decided_by: operator.to_string(),
             reason: Some(reason.into()),
-            ts: now_ts(),
+            ts: client::now_ts(),
         };
         let answer = self
             .gateway
@@ -377,6 +360,20 @@ impl ServerHandler for AgentGateMcp {
     }
 }
 
+/// The fail-closed motif for an answer that is not an explicit approve — an
+/// explicit "deny" reads as a human denial; decline, cancel and anything
+/// unreadable each get their own honest reason.
+fn deny_reason(action: ElicitationAction, decision: Option<&str>) -> &'static str {
+    match decision {
+        Some("deny") => "denied in approval dialog",
+        _ => match action {
+            ElicitationAction::Decline => "declined in approval dialog",
+            ElicitationAction::Cancel => "cancelled in approval dialog",
+            _ => "no readable decision — denied",
+        },
+    }
+}
+
 /// The terminal statuts both rounds share — `pending` belongs to the caller:
 /// round 1 elicits, round 2 must never see it.
 fn final_result(envelope: &client::CommandResponse) -> Result<CallToolResponse, ErrorData> {
@@ -431,6 +428,7 @@ mod tests {
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     };
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// Raw-socket fake gateway: canned bodies in order, paths recorded.
     async fn fake_gateway(
@@ -643,7 +641,7 @@ mod tests {
     async fn deny_round_posts_decision_and_reports_denied() {
         let (server, seen, key) = server(vec![
             PENDING,
-            r#"{"statut":"denied","raison":"declined in approval dialog","code_retour":0}"#,
+            r#"{"statut":"denied","raison":"denied in approval dialog","code_retour":0}"#,
         ])
         .await;
         let sealed = sealed_state(&server).await;
@@ -786,6 +784,28 @@ mod tests {
             "no /decision without an operator"
         );
         let _ = std::fs::remove_file(key_path);
+    }
+
+    #[test]
+    fn explicit_deny_decision_is_not_treated_as_unreadable() {
+        // an accepted form answering "deny" is a human denial, not the
+        // fail-closed catch-all — the reason must say so, honestly
+        assert_eq!(
+            deny_reason(ElicitationAction::Accept, Some("deny")),
+            "denied in approval dialog"
+        );
+        assert_ne!(
+            deny_reason(ElicitationAction::Accept, Some("deny")),
+            "no readable decision — denied"
+        );
+        assert_eq!(
+            deny_reason(ElicitationAction::Accept, None),
+            "no readable decision — denied"
+        );
+        assert_eq!(
+            deny_reason(ElicitationAction::Decline, None),
+            "declined in approval dialog"
+        );
     }
 
     #[test]

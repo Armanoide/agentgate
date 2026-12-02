@@ -61,6 +61,10 @@ struct CommandRequest {
 /// Acceptable clock skew / replay window for the signed `ts`.
 const AUTH_TIMESTAMP_WINDOW: u64 = 300;
 
+/// Wire code for a backend store failure on `/decision` — the front exits 9 and
+/// warns that nothing was placed; distinct from a policy refusal (6).
+const STORE_FAILURE_CODE: i32 = 9;
+
 /// Response envelope: `statut` is the gateway outcome (executed/refused/pending/
 /// error); `code_retour` is the command outcome — target exit code when executed,
 /// semantic 6/7/9 on gateway-level outcomes. A target exiting 6/7/9 is told apart
@@ -258,6 +262,16 @@ async fn decide_request(
         Err(response) => return response,
     };
 
+    // The operator identity is mandatory before any store touch — a decision
+    // with no name to journal is not a decision.
+    if req.decided_by.trim().is_empty() {
+        return decision_response(
+            "refused",
+            Some("missing operator identity".into()),
+            ExitCode::Refused.code(),
+        );
+    }
+
     // Resolve the id to its scope — an unknown or dead id resolves to nothing.
     let (agent, family, host) = match state.requests.mapping_get(&req.id).await {
         Ok(Some(scope)) => scope,
@@ -268,13 +282,22 @@ async fn decide_request(
                 ExitCode::Refused.code(),
             )
         }
-        Err(e) => return decision_response("refused", Some(e.to_string()), 9),
+        Err(e) => return decision_response("refused", Some(e.to_string()), STORE_FAILURE_CODE),
     };
 
-    // Re-read the open request — the guard inside run_approve/run_deny judges
-    // expiry and the host pin against it; here only its presence is checked.
+    // Re-read the open request — its id must still be the one answered, so a
+    // lingering mapping to a re-opened scope cannot decide the new request;
+    // expiry and the host pin are judged by the guard inside run_approve/deny.
     match state.requests.get(&agent, &family, &host).await {
-        Ok(Some(_)) => {}
+        Ok(Some((request, _))) => {
+            if request.id.as_deref() != Some(req.id.as_str()) {
+                return decision_response(
+                    "refused",
+                    Some("request id no longer open — resubmit".into()),
+                    ExitCode::Refused.code(),
+                );
+            }
+        }
         Ok(None) => {
             return decision_response(
                 "refused",
@@ -282,7 +305,7 @@ async fn decide_request(
                 ExitCode::Refused.code(),
             )
         }
-        Err(e) => return decision_response("refused", Some(e.to_string()), 9),
+        Err(e) => return decision_response("refused", Some(e.to_string()), STORE_FAILURE_CODE),
     }
 
     let current_pin = pinned_host_key(&state.config.hosts, &host).unwrap_or("");
@@ -316,12 +339,17 @@ async fn decide_request(
             }
         }
         DecisionKind::Deny => {
-            let Some(reason) = req.reason.clone() else {
-                return decision_response(
-                    "refused",
-                    Some("deny requires a reason".into()),
-                    ExitCode::Refused.code(),
-                );
+            // fail-closed: a denial without a real motif is not a decision — the
+            // gate holds whether the reason is absent or blank, same message either way
+            let reason = match req.reason.as_deref() {
+                Some(r) if !r.trim().is_empty() => r.to_string(),
+                _ => {
+                    return decision_response(
+                        "refused",
+                        Some("deny requires a reason".into()),
+                        ExitCode::Refused.code(),
+                    )
+                }
             };
             let args = DenyArgs {
                 agent,
@@ -339,31 +367,26 @@ async fn decide_request(
             .await
             {
                 // the envelope carries the motif, not run_deny's echo line
-                Ok(_) => decision_response("denied", req.reason, 0),
+                Ok(()) => decision_response("denied", req.reason, 0),
                 Err(error) => decision_failure(error),
             }
         }
     }
 }
 
-/// Honest mapping of the engine's refusal to a statut: the two guard-stale
-/// reasons are expiry-shaped ("expired"), anything else stays "refused".
+/// Honest mapping of the engine's error to a statut — classified by variant,
+/// never by message text: stale → "expired", refusal → "refused", a backend
+/// store failure → "refused" + code 9 (nothing was reliably placed).
 fn decision_failure(error: ApproveError) -> Response {
     match &error {
-        ApproveError::Refused(reason) => {
-            let statut = matches!(
-                *reason,
-                "request expired — resubmit the command"
-                    | "host key changed since the request — re-approve"
-            );
-            decision_response(
-                if statut { "expired" } else { "refused" },
-                Some(error.message()),
-                ExitCode::Refused.code(),
-            )
+        ApproveError::Expired(_) => {
+            decision_response("expired", Some(error.message()), ExitCode::Refused.code())
         }
-        ApproveError::Usage(_) | ApproveError::Store(_) => {
-            decision_response("refused", Some(error.message()), error.exit_code() as i32)
+        ApproveError::Refused(_) => {
+            decision_response("refused", Some(error.message()), ExitCode::Refused.code())
+        }
+        ApproveError::Store(_) => {
+            decision_response("refused", Some(error.message()), STORE_FAILURE_CODE)
         }
     }
 }
@@ -454,6 +477,14 @@ async fn submit_command(
                                 // would wait for an approval that cannot exist
                                 tracing::warn!(stage = "approval request", error = %e, "stale request delete failed");
                                 stale_delete_failed = true;
+                            }
+                            // the dead request's id dies too — the id-match guard in
+                            // /decision already refuses a stale id, but clear the
+                            // mapping so dead ids do not linger on the scope
+                            if let Some(id) = &old.id {
+                                if let Err(e) = state.requests.mapping_delete(id).await {
+                                    tracing::warn!(stage = "request mapping", error = %e, "stale request mapping delete failed");
+                                }
                             }
                         }
                         Ok(None) => {}

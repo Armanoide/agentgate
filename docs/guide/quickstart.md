@@ -136,7 +136,16 @@ Both forms download the tagged source into a scratch dir under `/tmp` (removed o
 
 `agentgate-mcp` — an MCP server that exposes one tool, `run(commande, cible, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
 
-Enrollment is machine-local in the global opencode config (`~/.config/opencode/opencode.json`) — the environment block carries the machine-specific gateway URL, key/cert paths and operator identity, so it never belongs in a shared or public repository:
+Enrollment is machine-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the machine-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
+
+```toml
+# ~/.config/agentgate.toml
+gateway_url = "https://<your-gateway-host>:8443"
+agent_key   = "<path/to/agent-key>"
+gateway_ca  = "<path/to/gateway-ca>"   # optional, https:// only — omit for plain HTTP
+```
+
+The global opencode config (`~/.config/opencode/opencode.json`) then only needs to launch the server and carry the operator identity:
 
 ```jsonc
 {
@@ -145,9 +154,6 @@ Enrollment is machine-local in the global opencode config (`~/.config/opencode/o
       "type": "local",
       "command": ["agentgate-mcp"],
       "environment": {
-        "AGENTGATE_GATEWAY_URL": "https://<your-gateway-host>:8443",
-        "AGENTGATE_AGENT_KEY": "<path/to/agent-key>",
-        "AGENTGATE_GATEWAY_CA": "<path/to/gateway-ca>",
         "USER": "<operator>"
       }
     }
@@ -155,9 +161,9 @@ Enrollment is machine-local in the global opencode config (`~/.config/opencode/o
 }
 ```
 
-The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — the gateway trusts whatever the operator stamps in it.
+The command must match the installed artifact (default `~/.cargo/bin/agentgate-mcp`). The `USER` environment value becomes the journaled `decided_by` identity — advisory honesty, not authentication: what authenticates the call is the agent key's signature under the `agentgate-decision` namespace, so anyone holding that machine's key can decide under any `$USER` name. A hard per-operator identity boundary is open work.
 
-The server is configured through environment variables at launch (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without the first two, exits with code 2. Those values also fall back to the client config file (`$AGENTGATE_CONFIG` or `~/.config/agentgate.toml`) — the gateway's `gateway.toml` is never read by the MCP.
+The server reads the same env fallbacks (`AGENTGATE_GATEWAY_URL`, `AGENTGATE_AGENT_KEY`, `AGENTGATE_GATEWAY_CA` — optional, and it only applies to https:// URLs: drop it when the gateway serves plain HTTP, the server ignores it on http:// and warns); it refuses to start without URL and key from any source, exit code 2.
 
 The key (`AGENTGATE_AGENT_KEY`) must be owner-only and Ed25519 — the client refuses anything else. The server is a thin façade: classification, grants, journal and enforcement stay gateway-side. An approval decided in the form is POSTed to the gateway's `/decision` endpoint — the same guarded flow as the CLI (grant, journal, hash chain, host-pin guard) — the TTL is the same 5 minutes as the CLI flow.
 

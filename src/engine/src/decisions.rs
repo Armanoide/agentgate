@@ -30,18 +30,18 @@ pub struct DenyArgs {
 pub enum ApproveError {
     /// No open request — refuse, never place a grant for a scope never asked.
     Refused(&'static str),
+    /// The open request is stale — expired or invalidated by a host-key change.
+    /// Carries the guard's verdict so the front classifies without string-matching.
+    Expired(StaleAction),
     /// Backend failure — the front reports honestly. A grant may already be
     /// placed when the decision journal failed; the caller must not hide it.
     Store(crate::error::CoreError),
-    /// Bad config or arguments — refuse to run.
-    Usage(String),
 }
 
 impl ApproveError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            ApproveError::Refused(_) => 6,
-            ApproveError::Usage(_) => 2,
+            ApproveError::Refused(_) | ApproveError::Expired(_) => 6,
             ApproveError::Store(_) => 9,
         }
     }
@@ -49,7 +49,12 @@ impl ApproveError {
     pub fn message(&self) -> String {
         match self {
             ApproveError::Refused(reason) => reason.to_string(),
-            ApproveError::Usage(reason) => reason.clone(),
+            ApproveError::Expired(action) => match action {
+                StaleAction::Expired => "request expired — resubmit the command".to_string(),
+                StaleAction::Invalidated => {
+                    "host key changed since the request — re-approve".to_string()
+                }
+            },
             ApproveError::Store(e) => format!("backend error: {e}"),
         }
     }
@@ -82,10 +87,7 @@ async fn guard_request(
             .await
             .map_err(ApproveError::Store)?;
     }
-    Err(ApproveError::Refused(match action {
-        StaleAction::Expired => "request expired — resubmit the command",
-        StaleAction::Invalidated => "host key changed since the request — re-approve",
-    }))
+    Err(ApproveError::Expired(action))
 }
 
 /// The full approve flow. The request is re-validated just before the grant
@@ -161,7 +163,7 @@ pub async fn run_deny(
     args: &DenyArgs,
     current_pin: &str,
     decided_by: &str,
-) -> Result<String, ApproveError> {
+) -> Result<(), ApproveError> {
     let Some((request, expired)) = approvals
         .get(&args.agent, &args.family, &args.host)
         .await
@@ -197,5 +199,5 @@ pub async fn run_deny(
             .await
             .map_err(ApproveError::Store)?;
     }
-    Ok(format!("denied: {}", args.reason))
+    Ok(())
 }

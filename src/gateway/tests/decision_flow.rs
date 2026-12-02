@@ -7,8 +7,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use engine::config::GatewayConfig;
+use engine::error::CoreError;
 use engine::grant::DEFAULT_GRANT_TTL;
-use engine::model::DecisionOutcome;
+use engine::model::{ApprovalRequest, DecisionOutcome, Grant, Level};
 use engine::ports::{ApprovalStore, GrantStore};
 use fakes::{
     FakeApprovalStore, FakeClock, FakeCredsProvider, FakeGrantStore, FakeLogStore,
@@ -464,4 +465,152 @@ async fn unknown_decision_value_fails_closed() {
     assert_eq!(json["statut"], "refused");
     assert_eq!(json["code_retour"], 6);
     assert!(harness.requests.mapping_get(&id).await.unwrap().is_some());
+}
+
+/// The answered id resolves to the scope but the open request carries a
+/// different id (a lingering mapping after a re-open) — refuse, decide nothing.
+#[tokio::test]
+async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
+    let pair = keypair();
+    let harness = harness_with_clock(
+        config_for("harnessA", &pair.1, true),
+        Arc::new(FakeClock::default()),
+    );
+    harness
+        .requests
+        .create(
+            &ApprovalRequest {
+                id: Some("aaaa-1111".into()),
+                agent: "harnessA".into(),
+                target_host: "machineA".into(),
+                family: "docker restart".into(),
+                level: Level::L3,
+                command_raw: "docker restart nginx".into(),
+                host_key: "ssh-ed25519 AAAA_PINNED machineA".into(),
+            },
+            Duration::from_secs(300),
+        )
+        .await
+        .expect("create");
+    harness
+        .requests
+        .mapping_create("aaaa-1111", "harnessA", "docker restart", "machineA")
+        .await
+        .expect("map real id");
+    harness
+        .requests
+        .mapping_create("ffff-0000", "harnessA", "docker restart", "machineA")
+        .await
+        .expect("map lingering id");
+
+    let body = decision_body("ffff-0000", "approve", "operatorA", None);
+    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["raison"], "request id no longer open — resubmit");
+    assert_eq!(json["code_retour"], 6);
+    assert!(
+        harness
+            .grants
+            .check("harnessA", "docker restart", "machineA")
+            .await
+            .unwrap()
+            .is_none(),
+        "no grant for an id that is not the open request's"
+    );
+    // the real request survives — a stale id decided nothing
+    assert_eq!(
+        harness
+            .requests
+            .mapping_get("aaaa-1111")
+            .await
+            .unwrap()
+            .map(|s| s.0),
+        Some("harnessA".into()),
+        "the open request's real id still resolves"
+    );
+}
+
+#[tokio::test]
+async fn empty_decided_by_is_refused_and_touches_nothing() {
+    let pair = keypair();
+    let harness = harness_with_clock(
+        config_for("harnessA", &pair.1, true),
+        Arc::new(FakeClock::default()),
+    );
+    let id = open_request(&harness, &pair).await;
+
+    let body = decision_body(&id, "approve", "", None);
+    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["raison"], "missing operator identity");
+    assert_eq!(json["code_retour"], 6);
+    assert!(harness.logs.decisions().is_empty(), "nothing journaled");
+    assert!(
+        harness.requests.mapping_get(&id).await.unwrap().is_some(),
+        "the ask stays open — a nameless answer decides nothing"
+    );
+}
+
+#[tokio::test]
+async fn deny_with_blank_reason_is_refused_like_no_reason() {
+    let pair = keypair();
+    let harness = harness_with_clock(
+        config_for("harnessA", &pair.1, true),
+        Arc::new(FakeClock::default()),
+    );
+    let id = open_request(&harness, &pair).await;
+
+    // reason present but blank — the fail-closed gate holds, same message
+    let body = decision_body(&id, "deny", "operatorA", Some(""));
+    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["raison"], "deny requires a reason");
+    assert_eq!(json["code_retour"], 6);
+    assert!(harness.logs.decisions().is_empty(), "nothing journaled");
+}
+
+/// A backend store failure on approve is refused with code 9 — nothing placed.
+#[tokio::test]
+async fn store_failure_on_approve_is_refused_with_code_nine_and_places_nothing() {
+    struct FailingGrantStore;
+    #[async_trait::async_trait]
+    impl GrantStore for FailingGrantStore {
+        async fn put(&self, _grant: &Grant, _ttl: Duration) -> Result<(), CoreError> {
+            Err(CoreError::GrantStore("redis down".into()))
+        }
+        async fn check(
+            &self,
+            _agent: &str,
+            _family: &str,
+            _target_host: &str,
+        ) -> Result<Option<Duration>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    let pair = keypair();
+    let mut harness = harness_with_clock(
+        config_for("harnessA", &pair.1, true),
+        Arc::new(FakeClock::default()),
+    );
+    let id = open_request(&harness, &pair).await;
+    // swap in a grant store that cannot place — the decision must refuse, honestly
+    harness.state.grants = Arc::new(FailingGrantStore);
+
+    let body = decision_body(&id, "approve", "operatorA", None);
+    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
+
+    assert_eq!(json["statut"], "refused");
+    assert_eq!(json["code_retour"], 9);
+    assert!(
+        harness.logs.decisions().is_empty(),
+        "nothing journaled — the grant was never placed"
+    );
 }

@@ -13,7 +13,7 @@ Two clocks, two jobs. An open **approval request** lives 5 minutes: a stale ask 
 Forbidden patterns (`rm -rf /`, `mkfs` on a disk, sshd lockout, audit destruction…) and blacklisted families are refused **before any approval request exists** — exit 6, definitive. The point is a floor the operator cannot be talked past, even by their own fatigue: approval can only ever widen what runs within policy, never below the floor.
 
 **Who approves?**
-The operator — a human at a terminal (`agentgate approve <request-id>` / `agentgate deny <request-id> --reason "…"`, which POST `/decision` to the gateway) or in the MCP approval form. The decision is journaled under `$USER`; both fronts refuse to decide without an operator identity. There is no automated approver: `auto_grant` in the journal means "a valid grant already existed", never "a machine said yes".
+The operator — a human at a terminal (`agentgate approve <request-id>` / `agentgate deny <request-id> --reason "…"`, which POST `/decision` to the gateway) or in the MCP approval form. The decision is journaled under `$USER`; both fronts refuse to decide without an operator identity. There is no automated approver: `auto_grant` in the journal means "a valid grant already existed", never "a machine said yes". Caveat, honestly: `/decision` authenticates the machine (the agent key's signature under `agentgate-decision`), not the human — `$USER` is self-reported, so a holder of that machine's key can decide under any name. A hard per-operator identity boundary is open work.
 
 **Is the web console available?**
 No — planned, not implemented. Today the approval paths are the terminal CLI and the MCP approval form above; both POST `/decision` to the gateway.

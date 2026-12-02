@@ -275,10 +275,9 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
         host: "machineA".into(),
         reason: "out of policy".into(),
     };
-    let message = run_deny(&*approvals, &*logs, &args, "", "operatorA")
+    run_deny(&*approvals, &*logs, &args, "", "operatorA")
         .await
         .expect("deny must succeed with an open request");
-    assert_eq!(message, "denied: out of policy");
 
     let decisions = raw_deny_decisions(&pg_addr).await;
     assert_eq!(decisions.len(), 1, "one decision row");

@@ -3,12 +3,12 @@
 //! never reads the stores; the legacy 3-positional scope form is dropped.
 
 use client::{
-    build_client, drop_ca_for_http, load_key, post_decision, resolve_client_config, ClientError,
-    DecisionKind, DecisionRequest, DecisionResponse,
+    build_client, drop_ca_for_http, load_key, now_ts, post_decision, resolve_client_config,
+    ClientError, DecisionKind, DecisionRequest,
 };
 use std::process::ExitCode;
 
-use super::shared::{decided_by, now_ts};
+use super::shared::{decided_by, submit_decision};
 
 pub async fn approve(id: String, config: Option<String>) -> ExitCode {
     let Some(decided_by) = decided_by() else {
@@ -48,32 +48,13 @@ pub async fn approve(id: String, config: Option<String>) -> ExitCode {
         ts: now_ts(),
     };
     match post_decision(&http, &config.gateway_url, &key, &request).await {
-        Ok(response) => match_outcome(&response),
+        Ok(response) => submit_decision(&response, "granted", |_| println!("approved")),
         Err(ClientError::Usage(message)) => {
             eprintln!("{message}");
             ExitCode::from(2)
         }
         Err(ClientError::Connexion(message)) => {
             eprintln!("{message}");
-            ExitCode::from(9)
-        }
-    }
-}
-
-/// The gateway's honest answer, mapped to exit codes: granted is the only
-/// success; expired and refused both exit 6 with the reason on stderr.
-fn match_outcome(response: &DecisionResponse) -> ExitCode {
-    match response.statut.as_str() {
-        "granted" => {
-            println!("approved");
-            ExitCode::SUCCESS
-        }
-        "expired" | "refused" => {
-            eprintln!("refused: {}", response.raison.clone().unwrap_or_default());
-            ExitCode::from(6)
-        }
-        other => {
-            eprintln!("unexpected gateway statut: {other}");
             ExitCode::from(9)
         }
     }

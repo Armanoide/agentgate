@@ -67,8 +67,8 @@ agentgate approve a7f2-9c3d
 approved
 ```
 
-- `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host machineA not pinned in config — refusing`.
-- Gateway store failures arrive as `refused: backend error: <error>` (exit 6); a connection failure to the gateway exits 9, a config/usage problem exits 2.
+- `expired` and `refused` print `refused: <reason>` on stderr and exit 6 — the gateway's reasons include `unknown request id — no open request`, `no open request`, `request id no longer open — resubmit`, `missing operator identity`, `request expired — resubmit the command`, `host key changed since the request — re-approve`, `host machineA not pinned in config — refusing`.
+- Gateway store failures arrive as `refused: backend error: <error>` followed by `warning: not placed — check stores` and exit 9 — nothing was reliably placed; a connection failure to the gateway also exits 9, a config/usage problem exits 2.
 
 ## agentgate deny
 
@@ -87,7 +87,7 @@ agentgate deny a7f2-9c3d --reason "not today"
 denied: not today
 ```
 
-- Same exit-code shape as approve: 0 denied, 2 usage, 6 refused/expired, 9 gateway connection failure.
+- Same exit-code shape as approve: 0 denied, 2 usage, 6 refused/expired (the gateway also refuses a blank `--reason` with `deny requires a reason`), 9 store or gateway connection failure.
 
 ## agentgate-signer
 

@@ -28,11 +28,22 @@ fn nonempty(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// One value: flag wins, then env, then file. An empty value is missing.
+/// One value: flag wins, then env, then file. An empty value is missing —
+/// from any source, including the TOML file (an empty `gateway_url = ""` is
+/// not a value).
 fn resolve_value(flag: Option<&str>, env: Option<String>, file: Option<String>) -> Option<String> {
     nonempty(flag.map(str::to_string))
         .or_else(|| nonempty(env))
-        .or(file)
+        .or_else(|| nonempty(file))
+}
+
+/// Unix seconds for a signed body — the gateway's freshness window judges it.
+/// Shared by every front (CLI, MCP) so the epoch read lives in exactly one place.
+pub fn now_ts() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// The config file's default location — XDG-ish on unix, %APPDATA% on
@@ -134,7 +145,18 @@ mod tests {
             Some("/file"),
             "an empty flag is missing"
         );
+        assert_eq!(
+            resolve_value(None, None, Some("/file".into())).as_deref(),
+            Some("/file")
+        );
         assert_eq!(resolve_value(None, None, None), None);
+    }
+
+    #[test]
+    fn empty_file_value_is_missing() {
+        // an empty TOML value is not a value — it must fall through, not win
+        assert_eq!(resolve_value(None, None, Some(String::new())), None);
+        assert_eq!(resolve_value(None, None, Some("   ".into())), None);
     }
 
     #[test]
@@ -196,6 +218,17 @@ agent_key = "/home/ops/key"
         )
         .expect("flag + file");
         assert_eq!(config.gateway_url, "https://flag:8443");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn empty_file_value_is_a_usage_error_not_an_empty_url() {
+        // gateway_url = "" in the file is missing, not a blank-but-present URL
+        let path = temp_file("gateway_url = \"\"\nagent_key = \"/home/ops/key\"\n");
+        let err = resolve_client_config(Some(path.to_str().unwrap()), None, None, None)
+            .expect_err("empty gateway_url in the file must be missing");
+        assert!(matches!(err, ClientError::Usage(_)));
+        assert!(err.to_string().contains("gateway URL"), "{err}");
         std::fs::remove_file(path).unwrap();
     }
 

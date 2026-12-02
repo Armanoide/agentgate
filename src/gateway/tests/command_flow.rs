@@ -1125,6 +1125,7 @@ async fn host_key_change_journals_invalidation_and_repends_fresh() {
 
     let (_, first) = post(&harness, &body, Some(&sig)).await;
     assert_eq!(first["code_retour"], 7);
+    let old_id = first["id"].as_str().expect("first id").to_string();
 
     // the rotation happens between the two submissions
     harness
@@ -1140,6 +1141,24 @@ async fn host_key_change_journals_invalidation_and_repends_fresh() {
 
     assert_eq!(second["statut"], "pending");
     assert_eq!(second["code_retour"], 7);
+    // the invalidated request's id dies with it — a lingering mapping to this
+    // scope must not resolve, the fresh request carries a fresh id
+    assert_eq!(
+        harness.requests.mapping_get(&old_id).await.expect("get"),
+        None,
+        "the old id is un-resolvable after resubmit"
+    );
+    let new_id = second["id"].as_str().expect("second id").to_string();
+    assert_ne!(new_id, old_id, "a fresh request carries a fresh id");
+    assert!(
+        harness
+            .requests
+            .mapping_get(&new_id)
+            .await
+            .expect("get")
+            .is_some(),
+        "the fresh id resolves"
+    );
     let decisions = harness.logs.decisions();
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].outcome, DecisionOutcome::Denied);

@@ -1,7 +1,7 @@
 //! The engine's approve/deny flows against the fakes — moved with the flows
-//! out of the CLI. Lives in a cli integration test (not engine unit tests)
-//! because `engine → fakes → engine` is a dev-dependency cycle: the trait
-//! objects only unify in a leaf crate.
+//! out of the CLI. They live here, in `engine/tests/`, against the `fakes`
+//! dev-dependency: there is no `engine → fakes → engine` cycle to work around,
+//! the trait objects unify fine in this crate.
 
 use async_trait::async_trait;
 use engine::decisions::{run_approve, run_deny, ApproveArgs, ApproveError, DenyArgs};
@@ -190,7 +190,7 @@ async fn approve_stale_request_journals_expired_and_refuses_before_grant() {
         .await
         .expect_err("stale — refuse");
 
-    assert!(matches!(err, ApproveError::Refused(_)));
+    assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(err.exit_code(), 6);
     assert_eq!(err.message(), "request expired — resubmit the command");
     assert!(
@@ -231,7 +231,7 @@ async fn stale_approve_deletes_request_and_its_mapping() {
         .await
         .expect_err("expired — refuse");
 
-    assert!(matches!(err, ApproveError::Refused(_)));
+    assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(
         approvals.mapping_get("a7f2-9c3d").await.unwrap(),
         None,
@@ -290,11 +290,10 @@ async fn deny_journals_denial_with_motif_and_closes_request() {
         .await
         .expect("create");
 
-    let message = run_deny(&approvals, &logs, &deny_args(), "", "operatorA")
+    run_deny(&approvals, &logs, &deny_args(), "", "operatorA")
         .await
         .expect("deny");
 
-    assert_eq!(message, "denied: out of policy");
     let decisions = logs.decisions();
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].outcome, DecisionOutcome::Denied);
@@ -341,7 +340,7 @@ async fn deny_stale_request_journals_expired_and_refuses() {
         .await
         .expect_err("stale — refuse");
 
-    assert!(matches!(err, ApproveError::Refused(_)));
+    assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(err.exit_code(), 6);
     assert_eq!(err.message(), "request expired — resubmit the command");
     let decisions = logs.decisions();
@@ -379,7 +378,7 @@ async fn deny_with_changed_host_key_journals_invalidation_and_refuses() {
     .await
     .expect_err("pin mismatch — refuse");
 
-    assert!(matches!(err, ApproveError::Refused(_)));
+    assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(err.exit_code(), 6);
     assert_eq!(
         err.message(),

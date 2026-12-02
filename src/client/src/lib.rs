@@ -7,7 +7,7 @@ mod error;
 mod run;
 mod signing;
 
-pub use config::{resolve_client_config, ClientConfig};
+pub use config::{now_ts, resolve_client_config, ClientConfig};
 pub use error::ClientError;
 pub use run::{
     build_client, drop_ca_for_http, load_key, post_command, post_decision, run, RunArgs,
