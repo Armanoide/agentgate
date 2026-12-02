@@ -29,7 +29,7 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git clone --quiet --depth 1 --branch "$tag" "https://github.com/Armanoide/agentgate.git" "$tmp/agentgate"
-cd "$tmp/agentgate/crates/mcp"
+cd "$tmp/agentgate/src/mcp"
 cargo install --path . --locked
 
 echo "✓ agentgate-mcp installed"

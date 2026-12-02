@@ -25,17 +25,17 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 
 | Area | State | Where |
 |---|---|---|
-| Command classification (L1/L2/L3, fail-closed) | implemented | `crates/engine` |
-| Policy: forbidden patterns, blacklist, agent matrix | implemented | `crates/engine` |
-| HTTPS API (`POST /command`, `POST /status`) | implemented | `crates/gateway` |
-| Throwaway SSH certs via OpenBao (10 min) | implemented | `crates/gateway` |
-| SSH execution with pinned host keys | implemented | `crates/gateway` |
-| Grant + approval storage (Redis) | implemented | `crates/db` |
-| Hash-chained journal (Postgres 16) | implemented | `crates/db` |
-| Separate signer over Unix socket | implemented | `crates/signer` |
-| Agent client with approval wait | implemented | `crates/client` |
-| Terminal approve/deny | implemented | `crates/cli` |
-| Output redaction (keys, tokens, password pairs) | implemented | `crates/engine` |
-| ntfy alerts on audit tampering | implemented | `crates/gateway` |
+| Command classification (L1/L2/L3, fail-closed) | implemented | `src/engine` |
+| Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/engine` |
+| HTTPS API (`POST /command`, `POST /status`) | implemented | `src/gateway` |
+| Throwaway SSH certs via OpenBao (10 min) | implemented | `src/gateway` |
+| SSH execution with pinned host keys | implemented | `src/gateway` |
+| Grant + approval storage (Redis) | implemented | `src/db` |
+| Hash-chained journal (Postgres 16) | implemented | `src/db` |
+| Separate signer over Unix socket | implemented | `src/signer` |
+| Agent client with approval wait | implemented | `src/client` |
+| Terminal approve/deny | implemented | `src/cli` |
+| Output redaction (keys, tokens, password pairs) | implemented | `src/engine` |
+| ntfy alerts on audit tampering | implemented | `src/gateway` |
 | Web console | planned, not implemented | — |
-| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `crates/engine` |
+| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `src/engine` |

@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/engine",
-    "crates/gateway",
-    "crates/db",
-    "crates/signer",
-    "crates/cli",
-    "crates/fakes",
-    "crates/client",
-    "crates/mcp",
+    "src/engine",
+    "src/gateway",
+    "src/db",
+    "src/signer",
+    "src/cli",
+    "src/fakes",
+    "src/client",
+    "src/mcp",
 ]
 
 [workspace.package]
@@ -17,9 +17,9 @@ edition = "2021"
 rust-version = "1.89"
 
 [workspace.dependencies]
-engine = { path = "crates/engine" }
-fakes = { path = "crates/fakes" }
-client = { path = "crates/client" }
+engine = { path = "src/engine" }
+fakes = { path = "src/fakes" }
+client = { path = "src/client" }
 anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }

@@ -7,7 +7,7 @@
 FROM rust:1.89-bookworm AS builder
 WORKDIR /workspace
 COPY Cargo.toml Cargo.lock ./
-COPY crates ./crates
+COPY src ./src
 RUN cargo build --release --locked --bin agentgate --bin agentgate-signer
 
 # ca-certificates only: the binaries use rustls + ring (statically linked —
