@@ -27,7 +27,7 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 |---|---|---|
 | Command classification (L1/L2/L3, fail-closed) | implemented | `src/engine` |
 | Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/engine` |
-| HTTPS API (`POST /command`, `POST /status`) | implemented | `src/gateway` |
+| HTTPS API (`POST /command`, `POST /status`, `POST /decision`) | implemented | `src/gateway` |
 | Throwaway SSH certs via OpenBao (10 min) | implemented | `src/gateway` |
 | SSH execution with pinned host keys | implemented | `src/gateway` |
 | Grant + approval storage (Redis) | implemented | `src/db` |
