@@ -5,18 +5,18 @@
 ```text
 agent (agent1)                      gateway                          target (host1)
     │  HTTP or TLS, signed body, ts    │                                  │
-    ├──── POST /api/command ──────────▶ classify L1/L2/L3              │
+    ├──── POST /api/command ──────────▶ classify LSafe/LReview/LDanger │
     │                                   ├─ forbidden/blacklist → refuse(6) │
-    │                                   ├─ L1 clean ──────────── SSH creds ─ execute ─▶
-    │                                   ├─ L2/L3 + grant ─ ask signer ──── SSH creds ─ execute ─▶
+    │                                   ├─ LSafe clean ──────────── SSH creds ─ execute ─▶
+    │                                   ├─ LReview/LDanger + grant ─ ask signer ──── SSH creds ─ execute ─▶
     │  ◀── pending <id> (7) ──────────┤ no grant → open request       │
     ├──── poll POST /api/status ─────▶ granted? pending? expired?     │
 ```
 
 1. **Agent → gateway.** The agent POSTs a JSON body `{command, host, user, ts}` over TLS when the gateway has TLS configured (plain HTTP — trusted LAN only — when it does not), signed with its registered Ed25519 key (`X-Agent-Signature` header, sshsig namespace `agentgate-auth`). The embedded `ts` must be within 300 seconds of the gateway clock — a captured request cannot be replayed forever.
-2. **Classification.** Pure, fail-closed logic maps the command text to a level and an operation family (`docker restart`, not `docker`). Only a table of *known reads* reaches L1; every write, unknown verb and ambiguous shell construct (`|`, `;`, `&`, `$()`, redirection) lands on L3.
-3. **Policy.** Forbidden patterns and the family blacklist refuse commands outright (exit 6) — before any approval request, so they can never be approved. The agent matrix checks (agent, host, family). L1 executes; L2/L3 with a valid grant execute; L2/L3 without one open an approval request (exit 7).
-4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`) or the MCP form — both POST `/api/decision` to the gateway, which resolves the id, guards the host pin and runs the flow. Approval places a grant — (agent, family, host), 2-hour TTL, in Redis — and journals the decision. The waiting client re-submits `/api/command`; this time the grant is there, and the command executes. The call authenticates by the agent key's signature under the `agentgate-decision` namespace; `decided_by` is self-reported by the front — an honesty boundary, not yet a hard per-operator one.
+2. **Classification.** Pure, fail-closed logic maps the command text to a level and an operation family (`docker restart`, not `docker`). Only a table of *known reads* reaches LSafe; every write, unknown verb and ambiguous shell construct (`|`, `;`, `&`, `$()`, redirection) lands on LDanger.
+3. **Policy.** Forbidden patterns and the family blacklist refuse commands outright (exit 6) — before any approval request, so they can never be approved. The agent matrix checks (agent, host, family). LSafe executes; LReview/LDanger with a valid grant execute; LReview/LDanger without one open an approval request (exit 7).
+4. **Approval.** The operator approves or denies from the terminal (`agentgate approve <id>`) or the MCP form — both POST `/api/decision` to the gateway, which resolves the id, guards the host pin and runs the flow. Approval places a grant — (agent, family, host), 5-minute TTL, in Redis — and journals the decision. The waiting client re-submits `/api/command`; this time the grant is there, and the command executes. The call authenticates by the agent key's signature under the `agentgate-decision` namespace; `decided_by` is self-reported by the front — an honesty boundary, not yet a hard per-operator one.
 5. **Execution.** The gateway obtains throwaway SSH credentials (OpenBao-signed certificate, 10-minute TTL) and connects to the target as user `agent`, accepting only the pinned host key. Output is redacted (PEM blocks, tokens, `password=`/`token=` values) before it goes back to the agent.
 
 ## The crates
@@ -49,7 +49,7 @@ agent (agent1)                      gateway                          target (hos
 
 ## The signer flow — why the gateway cannot forge approval
 
-The gateway holds **no signing key**. When a granted L2/L3 command reaches the execution point:
+The gateway holds **no signing key**. When a granted LReview/LDanger command reaches the execution point:
 
 1. The gateway sends `{agent, family, target_host, host_key, command_raw}` as one JSON line over the Unix socket.
 2. The signer re-checks the grant **directly in Redis** (`PTTL` + `GET`, fresh connection per request) — it does not trust the gateway's word, only the store.

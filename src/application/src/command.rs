@@ -16,7 +16,6 @@ use domain::model::{
 };
 use domain::policy::{Decision, PolicyCheck, Refusal};
 use domain::redact::redact_secrets;
-use domain::request::REQUEST_TTL;
 use std::time::{Duration, SystemTime};
 
 /// The ports the submit flow runs on — borrowed from the composition root.
@@ -106,9 +105,9 @@ fn fail(stage: &'static str, error: CoreError) -> CommandOutcome {
 /// The full submit flow for one authenticated request.
 pub async fn execute(deps: &CommandDeps<'_>, req: SubmitRequest<'_>) -> CommandOutcome {
     let classification = classify(req.command);
-    // L1 never needs a grant. L2/L3 read the store: a Redis failure is
+    // LSafe never needs a grant. LReview/LDanger read the store: a Redis failure is
     // fail-closed — the command must not degrade to "no grant" silently.
-    let grant_ttl = if classification.level == Level::L1 {
+    let grant_ttl = if classification.level == Level::LSafe {
         None
     } else {
         match deps
@@ -148,7 +147,7 @@ pub async fn execute(deps: &CommandDeps<'_>, req: SubmitRequest<'_>) -> CommandO
 
     match &decision {
         Decision::Execute => {
-            if classification.level == Level::L1 {
+            if classification.level == Level::LSafe {
                 execute_and_journal(deps, &req, &classification, None).await
             } else {
                 execute_granted(deps, &req, &classification, grant_ttl).await
@@ -245,12 +244,12 @@ async fn execute_and_journal(
             CommandOutcome::Executed { sortie, exit_code }
         }
         // shortcut: command ran but the agent sees "error" if journaling fails —
-        // harmless for read-only L1, real once the LogStore is real
+        // harmless for read-only LSafe, real once the LogStore is real
         Err(e) => fail("journal", e),
     }
 }
 
-/// The granted L2/L3 path: bind the signer to the pinned host key, then execute
+/// The granted LReview/LDanger path: bind the signer to the pinned host key, then execute
 /// and journal with an auto-grant decision row. The signature is proof of the
 /// grant, never a wire payload — the enforcement point is the signer itself.
 async fn execute_granted(
@@ -392,7 +391,11 @@ async fn open_pending(
             command_raw: req.command.to_string(),
             host_key: pinned.to_string(),
         };
-        match deps.requests.create(&request, REQUEST_TTL).await {
+        match deps
+            .requests
+            .create(&request, Duration::from_secs(deps.config.request_ttl_secs))
+            .await
+        {
             Ok(true) => {
                 match deps
                     .requests

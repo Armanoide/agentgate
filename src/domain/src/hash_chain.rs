@@ -172,9 +172,9 @@ fn put_time(out: &mut String, ts: &SystemTime) {
 
 fn level_name(level: Level) -> &'static str {
     match level {
-        Level::L1 => "L1",
-        Level::L2 => "L2",
-        Level::L3 => "L3",
+        Level::LSafe => "LSafe",
+        Level::LReview => "LReview",
+        Level::LDanger => "LDanger",
     }
 }
 

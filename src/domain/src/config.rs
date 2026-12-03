@@ -3,6 +3,8 @@
 //! core stays I/O-free.
 
 use crate::error::CoreError;
+use crate::grant::DEFAULT_GRANT_TTL;
+use crate::request::{REQUEST_TTL, SAFETY_TTL_SECS};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -28,6 +30,12 @@ pub struct GatewayConfig {
     /// so every signature would fail.
     #[serde(default = "default_ssh_cert_ttl_secs")]
     pub ssh_cert_ttl_secs: u64,
+    /// Lifetime of a grant placed on a successful approval (default 5 min).
+    #[serde(default = "default_grant_ttl_secs")]
+    pub grant_ttl_secs: u64,
+    /// Lifetime of an open approval request (default 5 min).
+    #[serde(default = "default_request_ttl_secs")]
+    pub request_ttl_secs: u64,
     /// Role on the OpenBao SSH CA sign endpoint (`/v1/ssh/sign/<role>`).
     #[serde(default = "default_bao_ssh_sign_role")]
     pub bao_ssh_sign_role: String,
@@ -100,6 +108,14 @@ fn default_ssh_cert_ttl_secs() -> u64 {
     600
 }
 
+fn default_grant_ttl_secs() -> u64 {
+    DEFAULT_GRANT_TTL.as_secs()
+}
+
+fn default_request_ttl_secs() -> u64 {
+    REQUEST_TTL.as_secs()
+}
+
 fn default_bao_ssh_sign_role() -> String {
     "ai-agent-role".to_string()
 }
@@ -132,6 +148,20 @@ impl GatewayConfig {
     /// Parse gateway config from TOML text. An empty authorization matrix is valid.
     pub fn from_toml(text: &str) -> Result<Self, CoreError> {
         let config: Self = toml::from_str(text).map_err(|e| CoreError::Config(e.to_string()))?;
+        if config.grant_ttl_secs == 0 || config.grant_ttl_secs > SAFETY_TTL_SECS {
+            return Err(CoreError::Config(format!(
+                "grant_ttl_secs must be in 1..={SAFETY_TTL_SECS} (got {})",
+                config.grant_ttl_secs
+            )));
+        }
+        if config.request_ttl_secs == 0 || config.request_ttl_secs > SAFETY_TTL_SECS {
+            // An honest expires_at beyond the store's safety TTL would vanish
+            // before the payload lapses.
+            return Err(CoreError::Config(format!(
+                "request_ttl_secs must be in 1..={SAFETY_TTL_SECS} (got {})",
+                config.request_ttl_secs
+            )));
+        }
         if let Some(topic) = config.ntfy_topic.as_deref() {
             let valid = !topic.is_empty()
                 && topic
@@ -256,6 +286,56 @@ allowed_families = ["docker restart"]
         let toml = format!("{MINIMAL}\ncreds_provider = \"vault\"\n");
         let err = GatewayConfig::from_toml(&toml).unwrap_err();
         assert!(matches!(err, CoreError::Config(_)));
+    }
+
+    #[test]
+    fn rejects_grant_ttl_zero() {
+        let toml = format!("{MINIMAL}\ngrant_ttl_secs = 0\n");
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn rejects_grant_ttl_out_of_bound() {
+        let toml = format!("{MINIMAL}\ngrant_ttl_secs = {}\n", SAFETY_TTL_SECS + 1);
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn accepts_grant_ttl_at_bound() {
+        let toml = format!("{MINIMAL}\ngrant_ttl_secs = {SAFETY_TTL_SECS}\n");
+        let cfg = GatewayConfig::from_toml(&toml).expect("bound grant ttl must parse");
+        assert_eq!(cfg.grant_ttl_secs, SAFETY_TTL_SECS);
+    }
+
+    #[test]
+    fn rejects_request_ttl_zero() {
+        let toml = format!("{MINIMAL}\nrequest_ttl_secs = 0\n");
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn rejects_request_ttl_out_of_bound() {
+        let toml = format!("{MINIMAL}\nrequest_ttl_secs = {}\n", SAFETY_TTL_SECS + 1);
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn accepts_ttl_secs_at_one() {
+        let toml = format!("{MINIMAL}\ngrant_ttl_secs = 1\nrequest_ttl_secs = 1\n");
+        let cfg = GatewayConfig::from_toml(&toml).expect("ttl of 1 s must parse");
+        assert_eq!(cfg.grant_ttl_secs, 1);
+        assert_eq!(cfg.request_ttl_secs, 1);
+    }
+
+    #[test]
+    fn accepts_request_ttl_at_bound() {
+        let toml = format!("{MINIMAL}\nrequest_ttl_secs = {SAFETY_TTL_SECS}\n");
+        let cfg = GatewayConfig::from_toml(&toml).expect("bound ttl must parse");
+        assert_eq!(cfg.request_ttl_secs, SAFETY_TTL_SECS);
     }
 
     #[test]

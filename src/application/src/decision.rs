@@ -7,6 +7,7 @@ use crate::ports::{ApprovalStore, GrantStore, LogStore};
 use domain::config::GatewayConfig;
 use domain::model::ExitCode;
 use domain::wire::{DecisionKind, DecisionRequest};
+use std::time::Duration;
 
 /// Wire code for a backend store failure — the front exits 9 and warns that
 /// nothing was reliably placed (a grant may be live); distinct from a refusal (6).
@@ -92,6 +93,7 @@ pub async fn execute(deps: &DecisionDeps<'_>, req: &DecisionRequest) -> Decision
                 &args,
                 current_pin,
                 &req.decided_by,
+                Duration::from_secs(deps.config.grant_ttl_secs),
             )
             .await
             {

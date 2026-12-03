@@ -19,15 +19,15 @@ enforce_allowed_families = true
 /// Families the user blacklists: refused even granted and signed.
 const BLACKLISTED: &[&str] = &["shutdown", "reboot", "kill"];
 
-/// Ordinary L3 families: approval flow, no hard gate.
+/// Ordinary LDanger families: approval flow, no hard gate.
 const WRITABLE: &[(&str, &str)] = &[
     ("docker restart", "docker restart nginx"),
     ("docker stop", "docker stop nginx"),
     ("systemctl restart", "systemctl restart nginx"),
 ];
 
-/// Families below L3, to prove neither gate blocks them wrongly.
-const READABLE: &[(&str, Level)] = &[("df", Level::L1), ("cat .env", Level::L2)];
+/// Families below LDanger, to prove neither gate blocks them wrongly.
+const READABLE: &[(&str, Level)] = &[("df", Level::LSafe), ("cat .env", Level::LReview)];
 
 fn agent(name: &str, hosts: &[&str], families: &[&str]) -> String {
     format!(
@@ -88,7 +88,7 @@ fn forbidden_pattern_refused_even_authorized_granted_and_signed() {
         "host1",
         "rm",
         "rm -rf /",
-        Level::L3,
+        Level::LDanger,
     )));
     assert_eq!(
         cfg.evaluate(&refused),
@@ -100,7 +100,7 @@ fn forbidden_pattern_refused_even_authorized_granted_and_signed() {
             "host1",
             "docker restart",
             "docker restart nginx",
-            Level::L3,
+            Level::LDanger,
         ))),
         Decision::Execute,
         "the same config must still work for a clean family"
@@ -124,7 +124,7 @@ fn blacklisted_family_refused_even_granted_and_signed() {
             "host1",
             family,
             &command,
-            Level::L3,
+            Level::LDanger,
         )));
         assert_eq!(
             cfg.evaluate(&refused),
@@ -137,7 +137,7 @@ fn blacklisted_family_refused_even_granted_and_signed() {
         "host1",
         "docker restart",
         "docker restart nginx",
-        Level::L3,
+        Level::LDanger,
     )));
     assert_eq!(cfg.evaluate(&clean), Decision::Execute);
 }
@@ -162,7 +162,7 @@ fn matrix_refuses_before_any_approval_request() {
                 "host1",
                 "docker restart",
                 "docker restart x",
-                Level::L3,
+                Level::LDanger,
             ),
             Decision::Refused(Refusal::NotAuthorized),
         ),
@@ -173,7 +173,7 @@ fn matrix_refuses_before_any_approval_request() {
                 "host2",
                 "docker restart",
                 "docker restart x",
-                Level::L3,
+                Level::LDanger,
             ))),
             Decision::Refused(Refusal::NotAuthorized),
         ),
@@ -184,7 +184,7 @@ fn matrix_refuses_before_any_approval_request() {
                 "host1",
                 "docker stop",
                 "docker stop x",
-                Level::L3,
+                Level::LDanger,
             )),
             Decision::Refused(Refusal::NotAuthorized),
         ),
@@ -205,19 +205,28 @@ fn matrix_refuses_before_any_approval_request() {
 fn empty_matrix_refuses_everything() {
     let cfg = config(&[], "");
     let cases: Vec<(&str, PolicyCheck)> = vec![
-        ("L1 read", check("agent1", "host1", "df", "df", Level::L1)),
         (
-            "L2 read with grant",
-            granted(check("agent1", "host1", "cat .env", "cat .env", Level::L2)),
+            "LSafe read",
+            check("agent1", "host1", "df", "df", Level::LSafe),
         ),
         (
-            "L3 write with grant + signature",
+            "LReview read with grant",
+            granted(check(
+                "agent1",
+                "host1",
+                "cat .env",
+                "cat .env",
+                Level::LReview,
+            )),
+        ),
+        (
+            "LDanger write with grant + signature",
             signed(granted(check(
                 "agent1",
                 "host1",
                 "docker restart",
                 "docker restart nginx",
-                Level::L3,
+                Level::LDanger,
             ))),
         ),
     ];
@@ -235,9 +244,9 @@ fn empty_matrix_refuses_everything() {
 fn agent_without_hosts_or_families_refuses_everything() {
     let cfg = config(&[], &agent("agent1", &[], &[]));
     for (family, command, level) in [
-        ("df", "df", Level::L1),
-        ("cat .env", "cat .env", Level::L2),
-        ("docker restart", "docker restart nginx", Level::L3),
+        ("df", "df", Level::LSafe),
+        ("cat .env", "cat .env", Level::LReview),
+        ("docker restart", "docker restart nginx", Level::LDanger),
     ] {
         let granted = signed(granted(check("agent1", "host1", family, command, level)));
         assert_eq!(
@@ -248,9 +257,9 @@ fn agent_without_hosts_or_families_refuses_everything() {
     }
 }
 
-/// A clean L3 executes when granted and asks for approval (`exit 7`) when not.
+/// A clean LDanger executes when granted and asks for approval (`exit 7`) when not.
 #[test]
-fn clean_l3_executes_with_grant_or_asks_approval_without() {
+fn clean_ldanger_executes_with_grant_or_asks_approval_without() {
     let families: Vec<&str> = WRITABLE.iter().map(|(f, _)| *f).collect();
     let cfg = config(&[], &agent("agent1", &["host1"], &families));
     for (family, command) in WRITABLE {
@@ -260,34 +269,40 @@ fn clean_l3_executes_with_grant_or_asks_approval_without() {
                 "host1",
                 family,
                 command,
-                Level::L3,
+                Level::LDanger,
             ))),
             Decision::Execute,
             "{family} with a grant"
         );
         assert_eq!(
-            cfg.evaluate(&check("agent1", "host1", family, command, Level::L3)),
+            cfg.evaluate(&check("agent1", "host1", family, command, Level::LDanger)),
             Decision::ApprovalRequired,
             "{family} without a grant"
         );
     }
 }
 
-/// L1 stays auto, L2 asks for approval — neither is gated by the blacklist
+/// LSafe stays auto, LReview asks for approval — neither is gated by the blacklist
 /// unless its own family is blacklisted.
 #[test]
-fn l1_auto_and_l2_approval_below_the_gates() {
+fn lsafe_auto_and_lreview_approval_below_the_gates() {
     let families: Vec<&str> = READABLE.iter().map(|(f, _)| *f).collect();
     let cfg = config(&[], &agent("agent1", &["host1"], &families));
     assert_eq!(
-        cfg.evaluate(&check("agent1", "host1", "df", "df", Level::L1)),
+        cfg.evaluate(&check("agent1", "host1", "df", "df", Level::LSafe)),
         Decision::Execute,
-        "the blacklist must not gate an unlisted L1"
+        "the blacklist must not gate an unlisted LSafe"
     );
     assert_eq!(
-        cfg.evaluate(&check("agent1", "host1", "cat .env", "cat .env", Level::L2)),
+        cfg.evaluate(&check(
+            "agent1",
+            "host1",
+            "cat .env",
+            "cat .env",
+            Level::LReview
+        )),
         Decision::ApprovalRequired,
-        "L2 without a grant asks"
+        "LReview without a grant asks"
     );
     assert_eq!(
         cfg.evaluate(&granted(check(
@@ -295,10 +310,10 @@ fn l1_auto_and_l2_approval_below_the_gates() {
             "host1",
             "cat .env",
             "cat .env",
-            Level::L2,
+            Level::LReview,
         ))),
         Decision::Execute,
-        "L2 with a grant executes"
+        "LReview with a grant executes"
     );
 }
 
@@ -316,7 +331,7 @@ fn blacklist_matching_is_exact_not_prefixed() {
             "host1",
             "docker stop",
             "docker stop nginx",
-            Level::L3,
+            Level::LDanger,
         ))),
         Decision::Execute,
         "a family near the entry is not blacklisted"
@@ -347,7 +362,7 @@ fn simulated_signature_never_changes_the_outcome() {
                 "host1",
                 "docker restart",
                 "docker restart nginx",
-                Level::L3,
+                Level::LDanger,
             )),
             Decision::Execute,
         ),
@@ -358,7 +373,7 @@ fn simulated_signature_never_changes_the_outcome() {
                 "host1",
                 "docker restart",
                 "docker restart nginx",
-                Level::L3,
+                Level::LDanger,
             ),
             Decision::ApprovalRequired,
         ),
@@ -369,7 +384,7 @@ fn simulated_signature_never_changes_the_outcome() {
                 "host1",
                 "shutdown",
                 "shutdown now",
-                Level::L3,
+                Level::LDanger,
             )),
             Decision::Refused(Refusal::Forbidden),
         ),
@@ -380,13 +395,13 @@ fn simulated_signature_never_changes_the_outcome() {
                 "host1",
                 "docker restart",
                 "docker restart x",
-                Level::L3,
+                Level::LDanger,
             ),
             Decision::Refused(Refusal::NotAuthorized),
         ),
         (
             "forbidden pattern",
-            granted(check("agent1", "host1", "rm", "rm -rf /", Level::L3)),
+            granted(check("agent1", "host1", "rm", "rm -rf /", Level::LDanger)),
             Decision::Refused(Refusal::Forbidden),
         ),
     ];
@@ -415,34 +430,34 @@ fn decisions_carry_their_semantic_exit_codes() {
 }
 
 /// The hard gates are absolute at any level: a blacklisted family or a
-/// forbidden-pattern command is refused even when classified L1 — the policy
+/// forbidden-pattern command is refused even when classified LSafe — the policy
 /// makes no level exception, and neither does `evaluate`.
 #[test]
-fn hard_gates_refuse_at_any_level_including_l1() {
+fn hard_gates_refuse_at_any_level_including_lsafe() {
     let cfg = config(
         &["shutdown"],
         &agent("agent1", &["host1"], &["shutdown", "df"]),
     );
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
-            "blacklisted family classified L1",
-            check("agent1", "host1", "shutdown", "shutdown now", Level::L1),
+            "blacklisted family classified LSafe",
+            check("agent1", "host1", "shutdown", "shutdown now", Level::LSafe),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
-            "blacklisted family L1 with grant + signature",
+            "blacklisted family LSafe with grant + signature",
             signed(granted(check(
                 "agent1",
                 "host1",
                 "shutdown",
                 "shutdown now",
-                Level::L1,
+                Level::LSafe,
             ))),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
-            "forbidden pattern classified L1",
-            check("agent1", "host1", "df", "rm -rf /", Level::L1),
+            "forbidden pattern classified LSafe",
+            check("agent1", "host1", "df", "rm -rf /", Level::LSafe),
             Decision::Refused(Refusal::Forbidden),
         ),
     ];
@@ -461,12 +476,24 @@ fn gates_are_ordered_forbidden_then_blacklist_then_matrix() {
     let cases: Vec<(&str, PolicyCheck, Decision)> = vec![
         (
             "blacklisted family, empty matrix → Forbidden not NotAuthorized",
-            check("agent1", "host1", "shutdown", "shutdown now", Level::L3),
+            check(
+                "agent1",
+                "host1",
+                "shutdown",
+                "shutdown now",
+                Level::LDanger,
+            ),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
             "forbidden pattern, unknown agent → Forbidden not NotAuthorized",
-            check("ghost", "hostZ", "docker restart", "rm -rf /", Level::L3),
+            check(
+                "ghost",
+                "hostZ",
+                "docker restart",
+                "rm -rf /",
+                Level::LDanger,
+            ),
             Decision::Refused(Refusal::Forbidden),
         ),
         (
@@ -476,7 +503,7 @@ fn gates_are_ordered_forbidden_then_blacklist_then_matrix() {
                 "host1",
                 "docker restart",
                 "docker restart x",
-                Level::L3,
+                Level::LDanger,
             ),
             Decision::Refused(Refusal::NotAuthorized),
         ),
@@ -506,7 +533,7 @@ fn blacklist_is_runtime_config_not_code() {
             "host1",
             "shutdown",
             "shutdown now",
-            Level::L3
+            Level::LDanger
         )),
         Decision::ApprovalRequired,
         "an empty blacklist must not refuse anything"
@@ -517,7 +544,7 @@ fn blacklist_is_runtime_config_not_code() {
             "host1",
             "shutdown",
             "shutdown now",
-            Level::L3,
+            Level::LDanger,
         )))),
         Decision::Execute
     );
@@ -528,7 +555,7 @@ fn blacklist_is_runtime_config_not_code() {
             "host1",
             "shutdown",
             "shutdown now",
-            Level::L3,
+            Level::LDanger,
         )))),
         Decision::Refused(Refusal::Forbidden),
         "the same binary with one more blacklist line refuses"

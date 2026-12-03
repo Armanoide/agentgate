@@ -12,6 +12,7 @@ use domain::hash_chain::ChainEntry;
 use domain::model::{
     ApprovalRequest, CommandRecord, DecisionOutcome, DecisionRecord, Level, LogFilter,
 };
+use domain::request::REQUEST_TTL;
 use memory::{MemoryApprovalStore, MemoryClock, MemoryGrantStore, MemoryLogStore};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +23,7 @@ fn fixture_request() -> ApprovalRequest {
         agent: "agent1".into(),
         target_host: "host1".into(),
         family: "docker restart".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         command_raw: "docker restart nginx".into(),
         host_key: "".into(),
     }
@@ -51,9 +52,17 @@ async fn approve_refuses_without_open_request_and_places_nothing() {
     let grants = MemoryGrantStore::default();
     let logs = MemoryLogStore::default();
 
-    let err = run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect_err("no request — refuse");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("no request — refuse");
 
     assert!(matches!(err, ApproveError::Refused(_)));
     assert_eq!(err.exit_code(), 6);
@@ -75,13 +84,21 @@ async fn approve_places_grant_and_journals_approved_decision() {
     let grants = MemoryGrantStore::default();
     let logs = MemoryLogStore::default();
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
 
-    run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect("approve");
+    run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect("approve");
 
     let ttl = grants
         .check("agent1", "docker restart", "host1")
@@ -89,15 +106,15 @@ async fn approve_places_grant_and_journals_approved_decision() {
         .unwrap()
         .expect("grant placed");
     assert!(
-        ttl > Duration::from_secs(2 * 60 * 60 - 10) && ttl <= DEFAULT_GRANT_TTL,
-        "grant placed with the 2 h TTL (remaining {ttl:?})"
+        ttl > DEFAULT_GRANT_TTL - Duration::from_secs(10) && ttl <= DEFAULT_GRANT_TTL,
+        "grant placed with the 5 min TTL (remaining {ttl:?})"
     );
 
     let decisions = logs.decisions();
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].outcome, DecisionOutcome::Approved);
     assert_eq!(decisions[0].decided_by, "operatorA");
-    assert_eq!(decisions[0].level, Level::L3);
+    assert_eq!(decisions[0].level, Level::LDanger);
     assert_eq!(decisions[0].grant_ttl, Some(DEFAULT_GRANT_TTL));
     assert_eq!(decisions[0].reason, None);
 }
@@ -129,13 +146,21 @@ async fn approve_with_failing_log_store_still_reports_honestly() {
     let grants = MemoryGrantStore::default();
     let failing = FailingLogStore;
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
 
-    let err = run_approve(&approvals, &grants, &failing, &args(), "", "operatorA")
-        .await
-        .expect_err("decision journal fails — report it");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &failing,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("decision journal fails — report it");
 
     // the grant IS placed — the operator must not be told "success"
     assert!(matches!(err, ApproveError::Store(_)));
@@ -156,7 +181,7 @@ async fn approve_for_other_host_refuses_with_open_request() {
     let grants = MemoryGrantStore::default();
     let logs = MemoryLogStore::default();
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
 
@@ -166,9 +191,17 @@ async fn approve_for_other_host_refuses_with_open_request() {
         family: "docker restart".into(),
         host: "host2".into(),
     };
-    let err = run_approve(&approvals, &grants, &logs, &orphan, "", "operatorA")
-        .await
-        .expect_err("other host — refuse");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &orphan,
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("other host — refuse");
     assert!(matches!(err, ApproveError::Refused(_)));
     assert_eq!(err.exit_code(), 6);
     assert!(logs.decisions().is_empty());
@@ -181,14 +214,22 @@ async fn approve_stale_request_journals_expired_and_refuses_before_grant() {
     let grants = MemoryGrantStore::default();
     let logs = MemoryLogStore::default();
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
     clock.advance(Duration::from_secs(301));
 
-    let err = run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect_err("stale — refuse");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("stale — refuse");
 
     assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(err.exit_code(), 6);
@@ -218,7 +259,7 @@ async fn stale_approve_deletes_request_and_its_mapping() {
     let mut request = fixture_request();
     request.id = Some("a7f2-9c3d".into());
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create");
     approvals
@@ -227,9 +268,17 @@ async fn stale_approve_deletes_request_and_its_mapping() {
         .expect("mapping");
     clock.advance(Duration::from_secs(301));
 
-    let err = run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect_err("expired — refuse");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("expired — refuse");
 
     assert!(matches!(err, ApproveError::Expired(_)));
     assert_eq!(
@@ -293,19 +342,24 @@ async fn stale_approve_survives_failing_mapping_delete() {
     let logs = MemoryLogStore::default();
     let mut request = fixture_request();
     request.id = Some("a7f2-9c3d".into());
-    inner
-        .create(&request, Duration::from_secs(300))
-        .await
-        .expect("create");
+    inner.create(&request, REQUEST_TTL).await.expect("create");
     inner
         .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
         .await
         .expect("mapping");
     clock.advance(Duration::from_secs(301));
 
-    let err = run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect_err("expired — refuse");
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("expired — refuse");
 
     assert!(
         matches!(err, ApproveError::Expired(_)),
@@ -336,7 +390,7 @@ async fn approve_kills_the_requests_mapping_whatever_the_operator_typed() {
     let mut request = fixture_request();
     request.id = Some("a7f2-9c3d".into());
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create");
     approvals
@@ -344,9 +398,17 @@ async fn approve_kills_the_requests_mapping_whatever_the_operator_typed() {
         .await
         .expect("mapping");
 
-    run_approve(&approvals, &grants, &logs, &args(), "", "operatorA")
-        .await
-        .expect("approve");
+    run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect("approve");
 
     assert!(grants
         .check("agent1", "docker restart", "host1")
@@ -365,7 +427,7 @@ async fn deny_journals_denial_with_motif_and_closes_request() {
     let approvals = MemoryApprovalStore::default();
     let logs = MemoryLogStore::default();
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
 
@@ -410,7 +472,7 @@ async fn deny_stale_request_journals_expired_and_refuses() {
     let approvals = MemoryApprovalStore::with_clock(clock.clone());
     let logs = MemoryLogStore::default();
     approvals
-        .create(&fixture_request(), Duration::from_secs(300))
+        .create(&fixture_request(), REQUEST_TTL)
         .await
         .expect("create");
     clock.advance(Duration::from_secs(301));
@@ -443,7 +505,7 @@ async fn deny_with_changed_host_key_journals_invalidation_and_refuses() {
     let mut request = fixture_request();
     request.host_key = "ssh-ed25519 AAAA_OLD host1".into();
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create");
 
@@ -486,7 +548,7 @@ async fn deny_kills_the_requests_mapping_whatever_the_operator_typed() {
     let mut request = fixture_request();
     request.id = Some("b1c2-d3e4".into());
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create");
     approvals

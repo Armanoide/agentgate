@@ -1,5 +1,5 @@
 //! Authorization policy evaluation (pure). Evaluation order: forbidden
-//! patterns → user blacklist → matrix → grant. Anything clean at L1 executes;
+//! patterns → user blacklist → matrix → grant. Anything clean at LSafe executes;
 //! anything else asks for approval — refusals are definitive, before any request.
 
 use crate::config::GatewayConfig;
@@ -35,7 +35,7 @@ pub enum Refusal {
 /// Typed outcome of a policy evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// Authorized, clean, grant present (or L1) — execute now.
+    /// Authorized, clean, grant present (or LSafe) — execute now.
     Execute,
     /// Authorized and clean but no grant — create an approval request.
     ApprovalRequired,
@@ -66,7 +66,7 @@ impl GatewayConfig {
         if !self.agent_allows(check.agent, check.target_host, check.family) {
             return Decision::Refused(Refusal::NotAuthorized);
         }
-        if check.level == Level::L1 || check.has_grant {
+        if check.level == Level::LSafe || check.has_grant {
             return Decision::Execute;
         }
         Decision::ApprovalRequired
@@ -159,7 +159,7 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check("agent1", "host1", "rm", "rm -rf /", Level::L3)
+                    ..check("agent1", "host1", "rm", "rm -rf /", Level::LDanger)
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
@@ -168,12 +168,18 @@ allowed_families = ["docker restart", "df"]
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
-                    ..check("agent1", "host1", "shutdown", "shutdown now", Level::L3)
+                    ..check(
+                        "agent1",
+                        "host1",
+                        "shutdown",
+                        "shutdown now",
+                        Level::LDanger,
+                    )
                 },
                 Decision::Refused(Refusal::Forbidden),
             ),
             (
-                "clean L3 with grant + signature accepted",
+                "clean LDanger with grant + signature accepted",
                 PolicyCheck {
                     has_grant: true,
                     has_signature: true,
@@ -182,19 +188,19 @@ allowed_families = ["docker restart", "df"]
                         "host1",
                         "docker restart",
                         "docker restart nginx",
-                        Level::L3,
+                        Level::LDanger,
                     )
                 },
                 Decision::Execute,
             ),
             (
-                "clean L3 without grant → approval first",
+                "clean LDanger without grant → approval first",
                 check(
                     "agent1",
                     "host1",
                     "docker restart",
                     "docker restart nginx",
-                    Level::L3,
+                    Level::LDanger,
                 ),
                 Decision::ApprovalRequired,
             ),
@@ -207,24 +213,24 @@ allowed_families = ["docker restart", "df"]
                         "host1",
                         "docker restart",
                         "docker restart x",
-                        Level::L3,
+                        Level::LDanger,
                     )
                 },
                 Decision::Refused(Refusal::NotAuthorized),
             ),
             (
                 "unknown agent → refused",
-                check("ghost", "host1", "df", "df", Level::L1),
+                check("ghost", "host1", "df", "df", Level::LSafe),
                 Decision::Refused(Refusal::NotAuthorized),
             ),
             (
-                "L1 authorized → auto-execute",
-                check("agent1", "host2", "df", "df -h", Level::L1),
+                "LSafe authorized → auto-execute",
+                check("agent1", "host2", "df", "df -h", Level::LSafe),
                 Decision::Execute,
             ),
             (
-                "L2 without grant → approval",
-                check("agent1", "host1", "cat .env", "cat .env", Level::L2),
+                "LReview without grant → approval",
+                check("agent1", "host1", "cat .env", "cat .env", Level::LReview),
                 Decision::ApprovalRequired,
             ),
         ];
@@ -242,7 +248,7 @@ allowed_families = ["docker restart", "df"]
                 "host1",
                 "shutdown now",
                 "shutdown now",
-                Level::L3
+                Level::LDanger
             )),
             Decision::Refused(Refusal::NotAuthorized),
             "a family longer than the entry is not blacklisted"
@@ -254,7 +260,7 @@ allowed_families = ["docker restart", "df"]
         let cfg = config();
         assert!(!cfg.enforce_allowed_families, "flag defaults to false");
         assert_eq!(
-            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::LSafe)),
             Decision::Execute,
             "\"pwd\" is not in allowed_families but the flag is off"
         );
@@ -264,7 +270,7 @@ allowed_families = ["docker restart", "df"]
                 "host1",
                 "shutdown now",
                 "shutdown now",
-                Level::L3
+                Level::LDanger
             )),
             Decision::ApprovalRequired,
             "family enforcement off still leaves the level gates in place"
@@ -275,11 +281,11 @@ allowed_families = ["docker restart", "df"]
     fn listed_families_only_when_the_flag_is_on() {
         let cfg = strict_config();
         assert_eq!(
-            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "pwd", "pwd", Level::LSafe)),
             Decision::Refused(Refusal::NotAuthorized)
         );
         assert_eq!(
-            cfg.evaluate(&check("agent1", "host1", "df", "df -h", Level::L1)),
+            cfg.evaluate(&check("agent1", "host1", "df", "df -h", Level::LSafe)),
             Decision::Execute
         );
     }

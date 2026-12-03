@@ -1,7 +1,7 @@
 //! Forbidden command patterns: hard refusals (`exit 6`), never approvable.
 //! Matched by regex on the full command text, plus every segment (`&&`, `||`,
 //! `;`, `|`) after wrapper unwrapping. The regex crate has no backreferences,
-//! so named fork-bomb variants are enumerated; anything else stays L3.
+//! so named fork-bomb variants are enumerated; anything else stays LDanger.
 
 use regex::Regex;
 use std::sync::OnceLock;
@@ -229,7 +229,7 @@ fn forms(command: &str) -> Vec<&str> {
 
 /// Expose what a wrapper hides: sudo, env VAR=x, time, nice, sh -c '…', trap.
 /// shortcut: stops at depth 8 (fail-closed — the un-unwrapped form still gets
-/// matched, and deeper nesting stays L3).
+/// matched, and deeper nesting stays LDanger).
 fn unwrap_wrappers(segment: &str) -> Vec<&str> {
     let mut out = vec![segment];
     let mut rest = segment;

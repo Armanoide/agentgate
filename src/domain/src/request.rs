@@ -10,6 +10,9 @@ use std::time::Duration;
 /// Lifetime of an open approval request — the operator must answer within it.
 pub const REQUEST_TTL: Duration = Duration::from_secs(5 * 60);
 
+/// Store safety TTL — the key's outer bound; an honest `expires_at` must stay ≤ it.
+pub const SAFETY_TTL_SECS: u64 = 3600;
+
 /// Storage key of a request's exact scope — one open request per
 /// (agent, family, host), the same granularity as a grant.
 pub fn request_key(agent: &str, family: &str, target_host: &str) -> String {
@@ -85,7 +88,7 @@ mod tests {
             agent: "agent1".into(),
             target_host: "host1".into(),
             family: "docker restart".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             command_raw: "docker restart nginx".into(),
             host_key: "ssh-ed25519 AAAA_TEST host1".into(),
         }
@@ -145,7 +148,7 @@ mod tests {
             "",
             "not json",
             r#"{"agent":"a"}"#,
-            r#"{"agent":1,"target_host":"h","family":"f","level":"L3","command_raw":"c"}"#,
+            r#"{"agent":1,"target_host":"h","family":"f","level":"LDanger","command_raw":"c"}"#,
         ] {
             assert!(
                 matches!(decode_request(bad), Err(CoreError::RequestStore(_))),
@@ -158,7 +161,7 @@ mod tests {
     fn encode_is_compact_scope_json_in_fixed_field_order() {
         assert_eq!(
             encode_request(&request(), 1_700_000_300),
-            r#"{"agent":"agent1","target_host":"host1","family":"docker restart","level":"L3","command_raw":"docker restart nginx","host_key":"ssh-ed25519 AAAA_TEST host1","expires_at":1700000300}"#
+            r#"{"agent":"agent1","target_host":"host1","family":"docker restart","level":"LDanger","command_raw":"docker restart nginx","host_key":"ssh-ed25519 AAAA_TEST host1","expires_at":1700000300}"#
         );
     }
 }

@@ -2,9 +2,9 @@
 
 SSH gateway for AI agents with human approval. Agents connect only to the gateway; the gateway classifies every command and enforces what may run, where, and who said yes.
 
-- **Reads go through.** Known consultation commands (`df -h`, `docker ps`, `git log`) are classified L1 and executed automatically.
-- **Writes need approval.** Anything sensitive (L2) or unknown/destructive (L3) creates a time-boxed approval request; the operator approves or denies it from the terminal.
-- **Approval is in-session for the AI.** The `agentgate-mcp` server lets opencode call the gateway through MCP — L2/L3 commands open a native approval form in the session; the agent never sees or answers it.
+- **Reads go through.** Known consultation commands (`df -h`, `docker ps`, `git log`) are classified LSafe and executed automatically.
+- **Writes need approval.** Anything sensitive (LReview) or unknown/destructive (LDanger) creates a time-boxed approval request; the operator approves or denies it from the terminal.
+- **Approval is in-session for the AI.** The `agentgate-mcp` server lets opencode call the gateway through MCP — LReview/LDanger commands open a native approval form in the session; the agent never sees or answers it.
 - **No agent holds persistent secrets.** Agents sign requests with their own Ed25519 key; SSH access on targets uses throwaway certificates (10-minute TTL) minted by OpenBao. The gateway itself holds no approval key — a separate signer process refuses to sign without a valid grant.
 
 ## Status

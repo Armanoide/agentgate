@@ -6,10 +6,10 @@
 use db::build_approval_store;
 use domain::config::GatewayConfig;
 use domain::model::{ApprovalRequest, Level};
-use domain::request::request_key;
+use domain::request::{request_key, REQUEST_TTL};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 struct Sandbox {
     dir: PathBuf,
@@ -89,7 +89,7 @@ fn request(command_raw: &str) -> ApprovalRequest {
         agent: "agent1".into(),
         target_host: "host1".into(),
         family: "docker restart".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         command_raw: command_raw.into(),
         host_key: "".into(),
     }
@@ -113,7 +113,7 @@ async fn approval_request_lifecycle_against_sandbox() {
     // 1. a fresh request is created and visible in Redis as the console reads it
     assert!(
         store
-            .create(&request("docker restart nginx"), Duration::from_secs(300))
+            .create(&request("docker restart nginx"), REQUEST_TTL)
             .await
             .expect("create"),
         "first submission must create the request"
@@ -123,7 +123,7 @@ async fn approval_request_lifecycle_against_sandbox() {
     //    does not duplicate the request (same scope, NX)
     assert!(
         !store
-            .create(&request("docker restart other"), Duration::from_secs(300))
+            .create(&request("docker restart other"), REQUEST_TTL)
             .await
             .expect("create"),
         "same scope must not duplicate"
@@ -146,7 +146,7 @@ async fn approval_request_lifecycle_against_sandbox() {
     assert_eq!(json["agent"], "agent1");
     assert_eq!(json["target_host"], "host1");
     assert_eq!(json["family"], "docker restart");
-    assert_eq!(json["level"], "L3");
+    assert_eq!(json["level"], "LDanger");
     assert_eq!(json["command_raw"], "docker restart nginx");
     assert_eq!(json["host_key"], "");
     assert!(
@@ -164,7 +164,7 @@ async fn approval_request_lifecycle_against_sandbox() {
     assert_eq!(fetched.agent, "agent1");
     assert_eq!(fetched.target_host, "host1");
     assert_eq!(fetched.family, "docker restart");
-    assert_eq!(fetched.level, Level::L3);
+    assert_eq!(fetched.level, Level::LDanger);
     assert_eq!(fetched.command_raw, "docker restart nginx");
 
     let missing = store

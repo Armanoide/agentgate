@@ -1,4 +1,4 @@
-//! Full L1 flow against in-process router + in-memory adapters behind every
+//! Full LSafe flow against in-process router + in-memory adapters behind every
 //! port — no real services. Each test signs real requests with a real generated key.
 
 use application::ports::{
@@ -215,7 +215,7 @@ fn current_ts() -> u64 {
 }
 
 #[tokio::test]
-async fn l1_success_returns_redacted_sortie_and_journals() {
+async fn lsafe_success_returns_redacted_sortie_and_journals() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["df"]);
     let harness = harness(config);
@@ -234,7 +234,7 @@ async fn l1_success_returns_redacted_sortie_and_journals() {
     let row = &rows[0];
     assert_eq!(row.agent, "agent1");
     assert_eq!(row.target_host, "host1");
-    assert_eq!(row.level, domain::model::Level::L1);
+    assert_eq!(row.level, domain::model::Level::LSafe);
     assert_eq!(row.family, "df");
     assert_eq!(row.command_raw, "df -h");
     assert_eq!(row.status, CommandStatus::Executed);
@@ -245,7 +245,7 @@ async fn l1_success_returns_redacted_sortie_and_journals() {
 }
 
 #[tokio::test]
-async fn l1_sortie_is_redacted_and_secrets_never_reach_log_or_response() {
+async fn lsafe_sortie_is_redacted_and_secrets_never_reach_log_or_response() {
     struct SecretExecutor;
     #[async_trait::async_trait]
     impl TargetExecutor for SecretExecutor {
@@ -352,7 +352,7 @@ async fn unauthorized_agent_on_host_is_refused_and_journaled() {
 }
 
 #[tokio::test]
-async fn l2_requires_approval_and_journals_pending() {
+async fn lreview_requires_approval_and_journals_pending() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["cat"]);
     let harness = harness(config);
@@ -369,7 +369,7 @@ async fn l2_requires_approval_and_journals_pending() {
 
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].level, domain::model::Level::L2);
+    assert_eq!(rows[0].level, domain::model::Level::LReview);
     assert_eq!(rows[0].family, "cat");
     assert_eq!(rows[0].status, CommandStatus::Pending);
     assert_eq!(rows[0].exit_code, None);
@@ -380,7 +380,7 @@ async fn l2_requires_approval_and_journals_pending() {
     assert_eq!(requests[0].agent, "agent1");
     assert_eq!(requests[0].target_host, "host1");
     assert_eq!(requests[0].family, "cat");
-    assert_eq!(requests[0].level, domain::model::Level::L2);
+    assert_eq!(requests[0].level, domain::model::Level::LReview);
     assert_eq!(requests[0].command_raw, "cat /etc/passwd");
 }
 
@@ -404,7 +404,7 @@ async fn second_submission_while_request_open_is_not_duplicated() {
 }
 
 #[tokio::test]
-async fn forbidden_l3_refuses_immediately_without_creating_a_request() {
+async fn forbidden_ldanger_refuses_immediately_without_creating_a_request() {
     let pair = keypair();
     let config = config_for("agent1", &pair.public, &["host1"], &["rm"]);
     let harness = harness(config);
@@ -501,7 +501,7 @@ async fn grant_check_failure_fails_closed() {
 }
 
 #[tokio::test]
-async fn granted_l3_executes_and_journals_auto_grant() {
+async fn granted_ldanger_executes_and_journals_auto_grant() {
     let pair = keypair();
     let config = config_for_pinned("agent1", &pair.public, &["host1"], &["docker restart"]);
     let harness = harness(config);
@@ -547,7 +547,7 @@ async fn granted_l3_executes_and_journals_auto_grant() {
 }
 
 #[tokio::test]
-async fn granted_l3_signer_refusal_denies_and_executes_nothing() {
+async fn granted_ldanger_signer_refusal_denies_and_executes_nothing() {
     struct FailingSigner;
 
     #[async_trait::async_trait]
@@ -599,7 +599,7 @@ async fn granted_l3_signer_refusal_denies_and_executes_nothing() {
 }
 
 #[tokio::test]
-async fn granted_l3_decision_journal_failure_reports_error() {
+async fn granted_ldanger_decision_journal_failure_reports_error() {
     struct DecisionFailingLogs;
 
     #[async_trait::async_trait]
@@ -664,7 +664,7 @@ async fn granted_l3_decision_journal_failure_reports_error() {
 }
 
 #[tokio::test]
-async fn granted_l3_creds_failure_returns_500() {
+async fn granted_ldanger_creds_failure_returns_500() {
     struct FailingCreds;
 
     #[async_trait::async_trait]
@@ -709,7 +709,7 @@ async fn granted_l3_creds_failure_returns_500() {
 }
 
 #[tokio::test]
-async fn granted_l3_without_pinned_host_refuses_before_the_signer() {
+async fn granted_ldanger_without_pinned_host_refuses_before_the_signer() {
     let pair = keypair();
     // no pinned host key in config — the signer refuses to bind
     let config = config_for("agent1", &pair.public, &["host1"], &["docker restart"]);
@@ -794,7 +794,7 @@ async fn forbidden_pattern_is_refused_before_approval_and_journaled_denied() {
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, CommandStatus::Denied);
-    assert_eq!(rows[0].level, domain::model::Level::L3);
+    assert_eq!(rows[0].level, domain::model::Level::LDanger);
     assert!(harness.logs.decisions().is_empty());
 }
 
@@ -836,7 +836,7 @@ async fn nonzero_target_exit_code_agrees_between_response_and_journal() {
 }
 
 #[tokio::test]
-async fn clean_l3_pends_approval_without_calling_executor() {
+async fn clean_ldanger_pends_approval_without_calling_executor() {
     struct ExplodingExecutor;
     #[async_trait::async_trait]
     impl TargetExecutor for ExplodingExecutor {
@@ -1084,7 +1084,7 @@ async fn stale_request_journals_expired_and_repends_fresh() {
     assert_eq!(decisions[0].agent, "agent1");
     assert_eq!(decisions[0].family, "cat");
     assert_eq!(decisions[0].target_host, "host1");
-    assert_eq!(decisions[0].level, domain::model::Level::L2);
+    assert_eq!(decisions[0].level, domain::model::Level::LReview);
     // both submissions are journaled as pending
     let rows = harness.logs.commands();
     assert_eq!(rows.len(), 2);

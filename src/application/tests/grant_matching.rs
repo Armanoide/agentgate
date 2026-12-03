@@ -4,7 +4,7 @@
 use application::ports::GrantStore;
 use domain::classification::classify;
 use domain::config::GatewayConfig;
-use domain::grant::{ttl_or_default, DEFAULT_GRANT_TTL};
+use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{Grant, Level};
 use domain::policy::{Decision, PolicyCheck};
 use memory::{MemoryClock, MemoryGrantStore};
@@ -46,13 +46,13 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
     store
         .put(
             &grant("agent1", "docker restart", "host1"),
-            ttl_or_default(None),
+            DEFAULT_GRANT_TTL,
         )
         .await
         .unwrap();
 
-    // 10 min of the 2 h consumed: remaining TTL is exact, no wall clock.
-    clock.advance(Duration::from_secs(600));
+    // 1 min of the 5 min consumed: remaining TTL is exact, no wall clock.
+    clock.advance(Duration::from_secs(60));
 
     let cases: [(&str, &str, &str, &str, Option<Duration>); 7] = [
         (
@@ -60,7 +60,7 @@ async fn grant_covers_only_its_exact_scope_and_reports_remaining_ttl() {
             "agent1",
             "docker restart",
             "host1",
-            Some(Duration::from_secs(6600)),
+            Some(Duration::from_secs(240)),
         ),
         ("other agent", "agent2", "docker restart", "host1", None),
         ("other family", "agent1", "systemctl restart", "host1", None),
@@ -222,7 +222,7 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
     store
         .put(
             &grant("agent1", "docker restart", "host1"),
-            ttl_or_default(None),
+            DEFAULT_GRANT_TTL,
         )
         .await
         .unwrap();
@@ -254,19 +254,14 @@ async fn expiry_after_initial_check_does_not_interrupt_a_running_command() {
 }
 
 #[tokio::test]
-async fn unrequested_ttl_defaults_to_two_hours() {
-    assert_eq!(DEFAULT_GRANT_TTL, Duration::from_secs(7200));
-    assert_eq!(ttl_or_default(None), DEFAULT_GRANT_TTL);
-    assert_eq!(
-        ttl_or_default(Some(Duration::from_secs(60))),
-        Duration::from_secs(60)
-    );
+async fn default_grant_ttl_is_five_minutes() {
+    assert_eq!(DEFAULT_GRANT_TTL, Duration::from_secs(300));
 
     let (store, clock) = store_with_clock();
     store
         .put(
             &grant("agent1", "docker restart", "host1"),
-            ttl_or_default(None),
+            DEFAULT_GRANT_TTL,
         )
         .await
         .unwrap();
@@ -286,7 +281,7 @@ async fn unrequested_ttl_defaults_to_two_hours() {
             .await
             .unwrap(),
         None,
-        "default grant expires at exactly 2 h"
+        "default grant expires at exactly 5 min"
     );
 }
 
@@ -302,7 +297,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
     store
         .put(
             &grant("agent1", &classified.family, "host1"),
-            ttl_or_default(None),
+            DEFAULT_GRANT_TTL,
         )
         .await
         .unwrap();
@@ -312,7 +307,7 @@ async fn classified_family_flows_from_store_check_into_policy() {
         target_host: "host1",
         family: &classified.family,
         command: "docker restart nginx",
-        level: Level::L3,
+        level: Level::LDanger,
         has_grant,
         has_signature: false,
     };

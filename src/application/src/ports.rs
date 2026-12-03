@@ -68,7 +68,7 @@ pub trait ApprovalStore: Send + Sync {
     async fn create(&self, request: &ApprovalRequest, ttl: Duration) -> Result<bool, CoreError>;
 
     /// The request currently open for (agent, family, host), if any — the
-    /// second element is `true` when its 5-minute window has lapsed: the
+    /// second element is `true` when its configured request TTL has lapsed: the
     /// store answers expiry, the caller never compares clocks itself.
     /// The gateway, the console and the CLI read it.
     async fn get(

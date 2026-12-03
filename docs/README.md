@@ -1,6 +1,6 @@
 # AgentGate documentation
 
-AgentGate is an SSH gateway for AI agents with human approval. An agent submits a command to the gateway over TLS with an Ed25519 signature; the gateway classifies it (L1 / L2 / L3), evaluates policy, and either executes it through SSH with throwaway credentials or creates an approval request for the operator to resolve.
+AgentGate is an SSH gateway for AI agents with human approval. An agent submits a command to the gateway over TLS with an Ed25519 signature; the gateway classifies it (LSafe / LReview / LDanger), evaluates policy, and either executes it through SSH with throwaway credentials or creates an approval request for the operator to resolve.
 
 ## Status
 
@@ -25,7 +25,7 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 
 | Area | State | Where |
 |---|---|---|
-| Command classification (L1/L2/L3, fail-closed) | implemented | `src/domain` |
+| Command classification (LSafe/LReview/LDanger, fail-closed) | implemented | `src/domain` |
 | Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/domain` |
 | HTTPS API (`POST /api/command`, `POST /api/status`, `POST /api/decision`) | implemented | `src/gateway` |
 | Throwaway SSH certs via OpenBao (10 min) | implemented | `src/gateway` |

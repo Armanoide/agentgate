@@ -8,14 +8,11 @@ use async_trait::async_trait;
 use domain::config::GatewayConfig;
 use domain::error::CoreError;
 use domain::model::ApprovalRequest;
-use domain::request::{decode_request, encode_request, request_id_key, request_key};
+use domain::request::{
+    decode_request, encode_request, request_id_key, request_key, SAFETY_TTL_SECS,
+};
 use redis::AsyncConnectionConfig;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// Safety TTL on the Redis key — the key lingers long past the honest 5-minute
-/// window (`expires_at` in the JSON) so expiry is judged from the payload,
-/// never from the key's native TTL.
-const SAFETY_TTL_SECS: u64 = 3600;
 
 pub struct RedisApprovalStore {
     client: redis::Client,
@@ -187,7 +184,7 @@ mod tests {
             agent: "agent1".into(),
             target_host: "host1".into(),
             family: "docker restart".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             command_raw: "docker restart nginx".into(),
             host_key: "".into(),
         }

@@ -1,6 +1,6 @@
 //! Fixture-driven checks for the forbidden-pattern matcher: every measured case
 //! must answer as validated — deny cases refused by their own pattern id, allow
-//! cases untouched. The eight soft patterns (L3 approval or user blacklist) are
+//! cases untouched. The eight soft patterns (LDanger approval or user blacklist) are
 //! deliberately not hard-refused here. Deny cases are also pushed through the
 //! policy entry point with grant + signature to prove `exit 6` end to end.
 
@@ -248,7 +248,7 @@ allowed_families = ["docker restart"]
             target_host: "host1",
             family: "docker restart",
             command,
-            level: Level::L3,
+            level: Level::LDanger,
             has_grant: true,
             has_signature: true,
         });
@@ -265,7 +265,7 @@ allowed_families = ["docker restart"]
             target_host: "host1",
             family: "docker restart",
             command: "docker restart nginx",
-            level: Level::L3,
+            level: Level::LDanger,
             has_grant: true,
             has_signature: true,
         }),

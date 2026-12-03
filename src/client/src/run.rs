@@ -589,7 +589,7 @@ mod tests {
         .await;
         let mut args = args(&key_path);
         args.gateway = gateway;
-        assert_eq!(run(&args).await.expect("L1-style run"), 0);
+        assert_eq!(run(&args).await.expect("LSafe-style run"), 0);
         assert_eq!(
             *seen.lock().unwrap(),
             vec!["/api/command"],

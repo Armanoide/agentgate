@@ -31,6 +31,8 @@ Both absent → the agent API serves plain HTTP — trusted LAN only, nothing el
 |---|---|---|---|
 | `creds_provider` | string | `"openbao"` | One of `openbao`, `local`, `bitwarden`, `infisical`. **Only `openbao` is implemented** — the others parse but refuse at construction. |
 | `ssh_cert_ttl_secs` | integer | `600` | Throwaway SSH cert validity (10 min). Must stay ≤ the OpenBao role's `max_ttl` — a longer TTL fails every signature with a 400. |
+| `grant_ttl_secs` | integer | `300` | Lifetime of a grant placed on a successful approval. Must be in `1..=3600` (the store safety TTL). |
+| `request_ttl_secs` | integer | `300` | Lifetime of an open approval request. Must be in `1..=3600` — the store's safety TTL: an honest `expires_at` beyond it would vanish before the payload lapses. |
 | `bao_ssh_sign_role` | string | `"ai-agent-role"` | Role on the OpenBao SSH CA sign endpoint (`/v1/ssh/sign/<role>`). |
 | `bao_client_cert` | path | unset | mTLS client certificate of the gateway's vault identity. Path, not secret value. Mandatory for the `openbao` provider. |
 | `bao_client_key` | path | unset | Private key of that client cert. Path, not value. Mandatory for `openbao`. |

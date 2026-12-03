@@ -18,7 +18,7 @@ fn command(secs: u64, raw: &str) -> CommandRecord {
         ts: ts(secs),
         agent: "agent1".into(),
         target_host: "host2".into(),
-        level: Level::L1,
+        level: Level::LSafe,
         family: "df".into(),
         command_raw: raw.into(),
         status: CommandStatus::Executed,
@@ -33,7 +33,7 @@ fn decision(secs: u64, outcome: DecisionOutcome) -> DecisionRecord {
         agent: "agent2".into(),
         target_host: "host2".into(),
         family: "docker restart".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         outcome,
         decided_by: "operatorA".into(),
         reason: None,
@@ -166,7 +166,7 @@ fn canonical_form_is_a_known_vector() {
     // Locks the canonical encoding: a silent change here re-hashes every row.
     assert_eq!(
         command(1_700_000_000, "df -h").canonical(),
-        "16:17000000000000006:agent15:host22:L12:df5:df -h8:executed1:0-:"
+        "16:17000000000000006:agent15:host25:LSafe2:df5:df -h8:executed1:0-:"
     );
 }
 
@@ -292,7 +292,7 @@ fn decision_canonical_form_is_a_known_vector() {
     // record appears in the vector, so a dropped field breaks this test.
     assert_eq!(
         decision(1_700_000_000, DecisionOutcome::Approved).canonical(),
-        "16:17000000000000006:agent25:host214:docker restart2:L38:approved9:operatorA-:4:7200"
+        "16:17000000000000006:agent25:host214:docker restart7:LDanger8:approved9:operatorA-:4:7200"
     );
 }
 
@@ -300,7 +300,11 @@ fn decision_canonical_form_is_a_known_vector() {
 fn every_hashed_enum_variant_has_its_own_token() {
     // One row per variant: a mutant mapping two variants onto one token, or
     // dropping one, fails here.
-    let levels: [(Level, &str); 3] = [(Level::L1, "L1"), (Level::L2, "L2"), (Level::L3, "L3")];
+    let levels: [(Level, &str); 3] = [
+        (Level::LSafe, "LSafe"),
+        (Level::LReview, "LReview"),
+        (Level::LDanger, "LDanger"),
+    ];
     for (level, token) in levels {
         let canonical = CommandRecord {
             level,

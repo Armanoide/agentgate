@@ -150,8 +150,8 @@ impl AgentGateMcp {
     fn input_required(&self, id: &str, args: &RunToolParams) -> Result<CallToolResponse, McpError> {
         // classify is display-only here — enforcement re-reads the request store-side
         let level = classify(&args.command).level;
-        // L2 is *sensitive* (file dumps, secret stores, network egress) — not read-only
-        let kind = if level == Level::L2 {
+        // LReview is *sensitive* (file dumps, secret stores, network egress) — not read-only
+        let kind = if level == Level::LReview {
             "sensitive"
         } else {
             "write"
@@ -332,8 +332,8 @@ impl ServerHandler for AgentGateMcp {
         .expect("valid schema");
         let tool = Tool::new(
             TOOL_NAME,
-            "Run a command on a target host through the AgentGate gateway. L1 \
-             commands execute immediately; L2/L3 commands open a human approval \
+            "Run a command on a target host through the AgentGate gateway. LSafe \
+             commands execute immediately; LReview/LDanger commands open a human approval \
              dialog before they run.",
             schema,
         );
@@ -566,7 +566,7 @@ mod tests {
             message.contains("docker restart nginx"),
             "message carries the command"
         );
-        assert!(message.contains("L3"), "message carries the level");
+        assert!(message.contains("LDanger"), "message carries the level");
         let schema = serde_json::to_value(requested_schema).expect("schema json");
         assert_eq!(
             schema["properties"]["decision"]["enum"],

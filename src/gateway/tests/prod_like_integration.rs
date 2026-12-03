@@ -19,15 +19,16 @@
 //! - AC2's executed row carries decision_id=NULL by design (api.rs hardcodes
 //!   it) — both rows + an auto_grant decision row are asserted. Do NOT fabricate
 //!   the linkage.
-//! - The L3 command `docker restart nginx` runs against an alpine sshd with no
+//! - The LDanger command `docker restart nginx` runs against an alpine sshd with no
 //!   docker: sortie is the real (non-empty) output, not exit 0.
-//! - The signer is wired for both tests; only AC2 calls it (L1 never touches
+//! - The signer is wired for both tests; only AC2 calls it (LSafe never touches
 //!   the signer by design — the whole point of AC1).
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use db::{build_approval_store, build_grant_store, build_log_store};
 use domain::config::GatewayConfig;
+use domain::grant::DEFAULT_GRANT_TTL;
 use domain::hash_chain::GENESIS_HASH;
 use domain::model::{Grant, Level};
 use fixtures::{keypair, sign};
@@ -391,7 +392,7 @@ impl Drop for SignerGuard {
 }
 
 #[tokio::test]
-async fn l1_passthrough_through_the_real_router() {
+async fn lsafe_passthrough_through_the_real_router() {
     if std::env::var("AGENTGATE_PROD_LIKE_INTEGRATION").as_deref() != Ok("1") {
         println!("SKIP: set AGENTGATE_PROD_LIKE_INTEGRATION=1 to run against the real sandboxes");
         return;
@@ -399,7 +400,7 @@ async fn l1_passthrough_through_the_real_router() {
     let _serial = SERIAL.lock().await;
     let mut guards: Vec<SandboxGuard> = Vec::new();
     let (stack, signer) = boot(&mut guards).await;
-    // the signer is wired but never called on the L1 path — proving its bind
+    // the signer is wired but never called on the LSafe path — proving its bind
     // means the stack is the one the gateway boots, not a test-local fake
     wait_for_socket(&signer.socket).await;
 
@@ -440,7 +441,7 @@ async fn l1_passthrough_through_the_real_router() {
 }
 
 #[tokio::test]
-async fn l3_full_cycle_through_the_real_stack() {
+async fn ldanger_full_cycle_through_the_real_stack() {
     if std::env::var("AGENTGATE_PROD_LIKE_INTEGRATION").as_deref() != Ok("1") {
         println!("SKIP: set AGENTGATE_PROD_LIKE_INTEGRATION=1 to run against the real sandboxes");
         return;
@@ -481,13 +482,14 @@ async fn l3_full_cycle_through_the_real_stack() {
     assert_eq!(request.agent, "agent1");
     assert_eq!(request.family, "docker restart");
     assert_eq!(request.target_host, target);
-    assert_eq!(request.level, Level::L3);
+    assert_eq!(request.level, Level::LDanger);
     assert_eq!(request.command_raw, "docker restart nginx");
     assert!(!expired, "the request is fresh");
 
     // Approve by placing the grant through the gateway's own Redis grant
-    // store — exactly what the CLI's run_approve does (same 2h TTL). The CLI
-    // is not invoked here; the grant is what the gateway re-reads on resubmission.
+    // store — exactly what the CLI's run_approve does (same configured default
+    // TTL). The CLI is not invoked here; the grant is what the gateway re-reads
+    // on resubmission.
     let grants = build_grant_store(&config).expect("grant store builds");
     grants
         .put(
@@ -496,7 +498,7 @@ async fn l3_full_cycle_through_the_real_stack() {
                 family: "docker restart".into(),
                 target_host: target.clone(),
             },
-            Duration::from_secs(7200),
+            DEFAULT_GRANT_TTL,
         )
         .await
         .expect("grant put");

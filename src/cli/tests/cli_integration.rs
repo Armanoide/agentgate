@@ -5,7 +5,9 @@
 use application::decisions::{run_approve, run_deny, ApproveArgs, DenyArgs};
 use db::{build_approval_store, build_grant_store, build_log_store};
 use domain::config::GatewayConfig;
+use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{ApprovalRequest, Level};
+use domain::request::REQUEST_TTL;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -146,12 +148,12 @@ async fn approve_places_grant_and_journals_approved_decision() {
         agent: "agent1".into(),
         target_host: "host1".into(),
         family: "docker restart".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         command_raw: "docker restart nginx".into(),
         host_key: "".into(),
     };
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create request");
 
@@ -160,9 +162,17 @@ async fn approve_places_grant_and_journals_approved_decision() {
         family: "docker restart".into(),
         host: "host1".into(),
     };
-    run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA")
-        .await
-        .expect("approve must succeed with an open request");
+    run_approve(
+        &*approvals,
+        &*grants,
+        &*logs,
+        &args,
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect("approve must succeed with an open request");
 
     // the grant is in Redis
     let ttl = grants
@@ -171,8 +181,8 @@ async fn approve_places_grant_and_journals_approved_decision() {
         .expect("grant check")
         .expect("grant must be placed");
     assert!(
-        ttl > Duration::from_secs(2 * 60 * 60 - 60) && ttl <= Duration::from_secs(2 * 60 * 60),
-        "grant TTL ~2 h (remaining {ttl:?})"
+        ttl > DEFAULT_GRANT_TTL - Duration::from_secs(60) && ttl <= DEFAULT_GRANT_TTL,
+        "grant TTL ~5 min (remaining {ttl:?})"
     );
 
     // the decision is in Postgres
@@ -180,7 +190,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
     assert_eq!(decisions.len(), 1, "one decision row");
     assert_eq!(decisions[0].0, "approved");
     assert_eq!(decisions[0].1, "operatorA");
-    assert_eq!(decisions[0].2, Some(7200));
+    assert_eq!(decisions[0].2, Some(DEFAULT_GRANT_TTL.as_secs() as i32));
 
     // the request is gone — a re-approve cannot place a second grant
     assert!(
@@ -191,7 +201,16 @@ async fn approve_places_grant_and_journals_approved_decision() {
             .is_none(),
         "the approved request must be deleted"
     );
-    let second = run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA").await;
+    let second = run_approve(
+        &*approvals,
+        &*grants,
+        &*logs,
+        &args,
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await;
     assert!(second.is_err(), "a re-approve must refuse");
     assert_eq!(second.unwrap_err().exit_code(), 6, "refused");
     let decisions = raw_decisions(&pg_addr).await;
@@ -260,12 +279,12 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
         agent: "agent1".into(),
         target_host: "host1".into(),
         family: "docker restart".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         command_raw: "docker restart nginx".into(),
         host_key: "".into(),
     };
     approvals
-        .create(&request, Duration::from_secs(300))
+        .create(&request, REQUEST_TTL)
         .await
         .expect("create request");
 
@@ -346,7 +365,16 @@ async fn approve_refuses_without_open_request() {
         family: "docker restart".into(),
         host: "host1".into(),
     };
-    let result = run_approve(&*approvals, &*grants, &*logs, &args, "", "operatorA").await;
+    let result = run_approve(
+        &*approvals,
+        &*grants,
+        &*logs,
+        &args,
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await;
     assert!(result.is_err(), "no open request must refuse");
     assert_eq!(result.unwrap_err().exit_code(), 6);
     assert!(

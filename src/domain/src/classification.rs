@@ -1,8 +1,8 @@
-//! Classification L1/L2/L3 and family normalization: command text in, level +
+//! Classification LSafe/LReview/LDanger and family normalization: command text in, level +
 //! family out. Pure logic — no I/O.
 //!
 //! Fail-closed: the tables below list *known reads* only. Every write, every
-//! unknown verb and every ambiguous shell construct lands on L3.
+//! unknown verb and every ambiguous shell construct lands on LDanger.
 
 use crate::model::Level;
 
@@ -25,7 +25,7 @@ const WRAPPERS: &[&str] = &["sudo", "time", "nice", "ionice"];
 /// Verbs whose family carries a subcommand (`docker restart`, not `docker`).
 const SUBCOMMAND_VERBS: &[&str] = &["docker", "systemctl", "service", "git", "kubectl"];
 
-/// Path fragments naming secret files — pulls a known read out of L1.
+/// Path fragments naming secret files — pulls a known read out of LSafe.
 const SECRET_MARKERS: &[&str] = &[
     ".env",
     ".pem",
@@ -39,51 +39,51 @@ const SECRET_MARKERS: &[&str] = &[
     "credentials",
 ];
 
-/// Known reads only: `(verb, subcommand)` → L1 or L2. Absent from this table
-/// means L3, so writes (`docker restart`, `rm`) and unknowns need approval.
+/// Known reads only: `(verb, subcommand)` → LSafe or LReview. Absent from this table
+/// means LDanger, so writes (`docker restart`, `rm`) and unknowns need approval.
 const READ_LEVELS: &[(&str, Option<&str>, Level)] = &[
     // Safe consultation.
-    ("df", None, Level::L1),
-    ("du", None, Level::L1),
-    ("ls", None, Level::L1),
-    ("pwd", None, Level::L1),
-    ("free", None, Level::L1),
-    ("ps", None, Level::L1),
-    ("uptime", None, Level::L1),
-    ("whoami", None, Level::L1),
-    ("hostname", None, Level::L1),
-    ("uname", None, Level::L1),
-    ("date", None, Level::L1),
-    ("journalctl", None, Level::L1),
-    ("docker", Some("ps"), Level::L1),
-    ("docker", Some("images"), Level::L1),
-    ("docker", Some("logs"), Level::L1),
-    ("docker", Some("stats"), Level::L1),
-    ("docker", Some("version"), Level::L1),
-    ("systemctl", Some("status"), Level::L1),
-    ("service", Some("status"), Level::L1),
-    ("git", Some("status"), Level::L1),
-    ("git", Some("log"), Level::L1),
-    ("git", Some("diff"), Level::L1),
+    ("df", None, Level::LSafe),
+    ("du", None, Level::LSafe),
+    ("ls", None, Level::LSafe),
+    ("pwd", None, Level::LSafe),
+    ("free", None, Level::LSafe),
+    ("ps", None, Level::LSafe),
+    ("uptime", None, Level::LSafe),
+    ("whoami", None, Level::LSafe),
+    ("hostname", None, Level::LSafe),
+    ("uname", None, Level::LSafe),
+    ("date", None, Level::LSafe),
+    ("journalctl", None, Level::LSafe),
+    ("docker", Some("ps"), Level::LSafe),
+    ("docker", Some("images"), Level::LSafe),
+    ("docker", Some("logs"), Level::LSafe),
+    ("docker", Some("stats"), Level::LSafe),
+    ("docker", Some("version"), Level::LSafe),
+    ("systemctl", Some("status"), Level::LSafe),
+    ("service", Some("status"), Level::LSafe),
+    ("git", Some("status"), Level::LSafe),
+    ("git", Some("log"), Level::LSafe),
+    ("git", Some("diff"), Level::LSafe),
     // Sensitive: file content dumps, secret stores, network egress.
-    ("cat", None, Level::L2),
-    ("head", None, Level::L2),
-    ("tail", None, Level::L2),
-    ("less", None, Level::L2),
-    ("more", None, Level::L2),
-    ("grep", None, Level::L2),
-    ("rg", None, Level::L2),
-    ("strings", None, Level::L2),
-    ("od", None, Level::L2),
-    ("base64", None, Level::L2),
-    ("env", None, Level::L2),
-    ("printenv", None, Level::L2),
-    ("curl", None, Level::L2),
-    ("wget", None, Level::L2),
+    ("cat", None, Level::LReview),
+    ("head", None, Level::LReview),
+    ("tail", None, Level::LReview),
+    ("less", None, Level::LReview),
+    ("more", None, Level::LReview),
+    ("grep", None, Level::LReview),
+    ("rg", None, Level::LReview),
+    ("strings", None, Level::LReview),
+    ("od", None, Level::LReview),
+    ("base64", None, Level::LReview),
+    ("env", None, Level::LReview),
+    ("printenv", None, Level::LReview),
+    ("curl", None, Level::LReview),
+    ("wget", None, Level::LReview),
 ];
 
 /// Classify raw command text. Infallible by design: an unrecognized command is
-/// L3, never L1, so nothing slips through as auto-approved consultation.
+/// LDanger, never LSafe, so nothing slips through as auto-approved consultation.
 #[must_use]
 pub fn classify(command: &str) -> Classification {
     // A compound command must not inherit a grantable family: `df -h; rm -rf /tmp/x`
@@ -91,7 +91,7 @@ pub fn classify(command: &str) -> Classification {
     // text matches no matrix entry, so policy refuses it before any approval request.
     if is_ambiguous(command) {
         return Classification {
-            level: Level::L3,
+            level: Level::LDanger,
             family: compound_family(command),
         };
     }
@@ -100,17 +100,17 @@ pub fn classify(command: &str) -> Classification {
     let elevated = skip_wrappers(&mut tokens);
     let Some(verb) = tokens.first().map(|token| base_name(token)) else {
         return Classification {
-            level: Level::L3,
+            level: Level::LDanger,
             family: String::new(),
         };
     };
     let args = &tokens[1..];
 
     // `env VAR=x prog` hides a program behind an environment rewrite (`LD_PRELOAD`).
-    // The bare `env` dump is a known L2 read; the wrapper form fails closed.
+    // The bare `env` dump is a known LReview read; the wrapper form fails closed.
     if verb == "env" && !args.is_empty() {
         return Classification {
-            level: Level::L3,
+            level: Level::LDanger,
             family: compound_family(command),
         };
     }
@@ -127,9 +127,9 @@ pub fn classify(command: &str) -> Classification {
     };
 
     let mut level = lookup(verb, sub);
-    // Root and secrets are never auto-approved consultation; the bare read stays L1.
-    if level == Level::L1 && (elevated || touches_secret(args)) {
-        level = Level::L2;
+    // Root and secrets are never auto-approved consultation; the bare read stays LSafe.
+    if level == Level::LSafe && (elevated || touches_secret(args)) {
+        level = Level::LReview;
     }
 
     Classification { level, family }
@@ -140,7 +140,7 @@ pub fn classify(command: &str) -> Classification {
 /// consultation.
 /// shortcut: a flag's value is dropped with it — `sudo -u postgres pg_dump`
 /// reads as verb `postgres` and `docker -H host ps` as family `docker host`
-/// (both unknown ⇒ L3); safe, but refused. Upgrade when a real agent needs
+/// (both unknown ⇒ LDanger); safe, but refused. Upgrade when a real agent needs
 /// those shapes.
 fn skip_wrappers(tokens: &mut Vec<&str>) -> bool {
     let mut elevated = false;
@@ -168,7 +168,7 @@ fn lookup(verb: &str, sub: Option<&str>) -> Level {
                     .find(|(table_verb, table_sub, _)| *table_verb == verb && table_sub.is_none())
             }
         })
-        .map_or(Level::L3, |(_, _, level)| *level)
+        .map_or(Level::LDanger, |(_, _, level)| *level)
 }
 
 fn is_ambiguous(command: &str) -> bool {

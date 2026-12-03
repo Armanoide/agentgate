@@ -17,6 +17,10 @@ signer_socket = "/run/agentgate/signer.sock"
 creds_provider = "openbao"
 # Throwaway SSH cert validity in seconds (10 min).
 ssh_cert_ttl_secs = 600
+# Grant lifetime (seconds) placed on approval — must be in 1..=3600 (default 300).
+grant_ttl_secs = 300
+# Request lifetime (seconds) — must be in 1..=3600 (the store safety TTL) — default 300.
+request_ttl_secs = 300
 # OpenBao SSH CA sign role — the prod role name on the vault.
 bao_ssh_sign_role = "ai-agent-role"
 # mTLS identity for the vault's cert listener — paths, not secrets.

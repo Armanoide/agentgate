@@ -5,9 +5,8 @@
 
 use crate::ports::{ApprovalStore, GrantStore, LogStore};
 use domain::error::CoreError;
-use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{ApprovalRequest, DecisionOutcome, DecisionRecord, Grant};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// Stale / host-key-changed verdict — shared by the submit guard and approve/deny.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +141,7 @@ pub async fn run_approve(
     args: &ApproveArgs,
     current_pin: &str,
     decided_by: &str,
+    grant_ttl: Duration,
 ) -> Result<(), ApproveError> {
     let Some((request, expired)) = approvals
         .get(&args.agent, &args.family, &args.host)
@@ -161,7 +161,7 @@ pub async fn run_approve(
                 family: args.family.clone(),
                 target_host: args.host.clone(),
             },
-            DEFAULT_GRANT_TTL,
+            grant_ttl,
         )
         .await
         .map_err(ApproveError::Store)?;
@@ -175,7 +175,7 @@ pub async fn run_approve(
         outcome: DecisionOutcome::Approved,
         decided_by: decided_by.to_string(),
         reason: None,
-        grant_ttl: Some(DEFAULT_GRANT_TTL),
+        grant_ttl: Some(grant_ttl),
     })
     .await
     .map_err(ApproveError::Store)?;

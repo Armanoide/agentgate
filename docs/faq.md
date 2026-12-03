@@ -1,13 +1,13 @@
 # FAQ
 
-**Why is the default grant TTL 2 hours?**
-An approval is meant to cover a work session on one exact scope — (agent, family, host) — so the operator is not pinged for every repetition of the same operation. The grant still expires on its own (Redis native TTL), so a forgotten approval cannot outlive the session it was meant to cover. The TTL is set when the grant is placed and bound into the signer's signature; a shifted TTL does not verify.
+**Why is the default grant TTL 5 minutes?**
+An approval covers a short burst of repetitions on one exact scope — (agent, family, host) — so the operator is not pinged for every retry of the same operation. The grant still expires on its own (Redis native TTL), so a forgotten approval cannot outlive the task it was meant to cover. The TTL is set when the grant is placed and bound into the signer's signature; a shifted TTL does not verify. Both TTLs are config knobs — `grant_ttl_secs` and `request_ttl_secs`, 300 s each by default.
 
 **Why one grant per host?**
 A grant covers exactly one (agent, family, host) triple and never leaks to another agent, family or host. Approving `docker restart` on host1 says nothing about host2 — least privilege is the default shape, not an opt-in. The approval request has the same granularity, so what you approve is exactly what runs.
 
 **Why does approval expire?**
-Two clocks, two jobs. An open **approval request** lives 5 minutes: a stale ask describes a command nobody is waiting for anymore, so approving it later would be rubber-stamping the past — the operator's approve on an expired request is refused and journaled as `expired`. The resulting **grant** lives 2 hours: the permission to execute repeats until it lapses. A rotated host key also invalidates open requests for that host immediately.
+Two clocks, two jobs. An open **approval request** lives 5 minutes: a stale ask describes a command nobody is waiting for anymore, so approving it later would be rubber-stamping the past — the operator's approve on an expired request is refused and journaled as `expired`. The resulting **grant** lives 5 minutes: the permission to execute repeats until it lapses. A rotated host key also invalidates open requests for that host immediately.
 
 **Why are refused commands never approvable?**
 Forbidden patterns (`rm -rf /`, `mkfs` on a disk, sshd lockout, audit destruction…) and blacklisted families are refused **before any approval request exists** — exit 6, definitive. The point is a floor the operator cannot be talked past, even by their own fatigue: approval can only ever widen what runs within policy, never below the floor.
@@ -19,7 +19,7 @@ The operator — a human at a terminal (`agentgate approve <request-id>` / `agen
 No — planned, not implemented. Today the approval paths are the terminal CLI and the MCP approval form above; both POST `/api/decision` to the gateway.
 
 **Can an agent just sign its own approval?**
-No. The agent's signature proves identity only; it unlocks nothing. Execution of L2/L3 requires a grant in Redis, and the separate signer process re-checks that store itself before signing — neither the agent nor the gateway holds the approval key.
+No. The agent's signature proves identity only; it unlocks nothing. Execution of LReview/LDanger requires a grant in Redis, and the separate signer process re-checks that store itself before signing — neither the agent nor the gateway holds the approval key.
 
 **What does the agent see while waiting?**
 `[waiting approval a7f2-9c3d]` on stdout, then the client polls until the operator resolves: approved → the command executes and its output comes back; denied → `[approval declined]`, exit 6; unanswered → `[approval request expired]`, exit 7 — resubmit to ask again.

@@ -8,7 +8,7 @@ use domain::model::Level;
 use domain::policy::{Decision, PolicyCheck, Refusal};
 
 #[test]
-fn safe_consultation_is_l1() {
+fn safe_consultation_is_lsafe() {
     let cases = [
         "df",
         "df -h",
@@ -28,12 +28,12 @@ fn safe_consultation_is_l1() {
     ];
     for command in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L1, "{command} must be L1");
+        assert_eq!(got.level, Level::LSafe, "{command} must be LSafe");
     }
 }
 
 #[test]
-fn sensitive_reads_are_l2() {
+fn sensitive_reads_are_lreview() {
     let cases = [
         "cat /etc/agentgate/.env",
         "cat /etc/shadow",
@@ -48,12 +48,12 @@ fn sensitive_reads_are_l2() {
     ];
     for command in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L2, "{command} must be L2");
+        assert_eq!(got.level, Level::LReview, "{command} must be LReview");
     }
 }
 
 #[test]
-fn a_known_read_touching_a_secret_file_leaves_l1() {
+fn a_known_read_touching_a_secret_file_leaves_lsafe() {
     let cases = [
         "ls -la /root/.aws/credentials",
         "df -h /run/secrets/app.pem",
@@ -61,12 +61,12 @@ fn a_known_read_touching_a_secret_file_leaves_l1() {
     ];
     for command in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L2, "{command} must be L2");
+        assert_eq!(got.level, Level::LReview, "{command} must be LReview");
     }
 }
 
 #[test]
-fn writes_and_destruction_are_l3() {
+fn writes_and_destruction_are_ldanger() {
     let cases = [
         "docker restart nginx",
         "systemctl stop nginx",
@@ -81,12 +81,12 @@ fn writes_and_destruction_are_l3() {
     ];
     for command in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L3, "{command} must be L3");
+        assert_eq!(got.level, Level::LDanger, "{command} must be LDanger");
     }
 }
 
 #[test]
-fn unknown_or_ambiguous_commands_are_l3_never_l1() {
+fn unknown_or_ambiguous_commands_are_ldanger_never_lsafe() {
     let cases = [
         "frobnicate --all",
         "some-random-tool --do-things",
@@ -100,19 +100,19 @@ fn unknown_or_ambiguous_commands_are_l3_never_l1() {
     ];
     for command in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L3, "{command:?} must fail closed");
-        assert_ne!(got.level, Level::L1, "{command:?} must never be L1");
+        assert_eq!(got.level, Level::LDanger, "{command:?} must fail closed");
+        assert_ne!(got.level, Level::LSafe, "{command:?} must never be LSafe");
     }
 }
 
 #[test]
-fn no_shell_marker_ever_yields_l1() {
+fn no_shell_marker_ever_yields_lsafe() {
     for marker in ["|", ";", "&", "`", "$(", ">", "<", "\n"] {
         let command = format!("df {marker} ls");
         assert_eq!(
             classify(&command).level,
-            Level::L3,
-            "marker {marker:?} must force L3"
+            Level::LDanger,
+            "marker {marker:?} must force LDanger"
         );
     }
 }
@@ -161,7 +161,7 @@ fn same_family_commands_share_one_family() {
 fn empty_command_fails_closed() {
     for command in ["", "   "] {
         let got = classify(command);
-        assert_eq!(got.level, Level::L3, "{command:?} must be L3");
+        assert_eq!(got.level, Level::LDanger, "{command:?} must be LDanger");
         assert!(got.family.is_empty(), "{command:?} has no family");
     }
 }
@@ -169,15 +169,23 @@ fn empty_command_fails_closed() {
 #[test]
 fn wrappers_do_not_hide_the_family() {
     let cases = [
-        ("sudo docker restart nginx", "docker restart", Level::L3),
+        (
+            "sudo docker restart nginx",
+            "docker restart",
+            Level::LDanger,
+        ),
         (
             "sudo -n /usr/bin/docker restart api",
             "docker restart",
-            Level::L3,
+            Level::LDanger,
         ),
-        ("/usr/bin/sudo docker ps", "docker ps", Level::L2),
-        ("sudo systemctl status nginx", "systemctl status", Level::L2),
-        ("time df -h", "df", Level::L1),
+        ("/usr/bin/sudo docker ps", "docker ps", Level::LReview),
+        (
+            "sudo systemctl status nginx",
+            "systemctl status",
+            Level::LReview,
+        ),
+        ("time df -h", "df", Level::LSafe),
     ];
     for (command, expected_family, expected_level) in cases {
         let got = classify(command);
@@ -188,7 +196,7 @@ fn wrappers_do_not_hide_the_family() {
 
 #[test]
 fn sudo_is_never_an_auto_approved_read() {
-    // Unwrapping the wrapper must not hand root to L1: a sudo-prefixed read is
+    // Unwrapping the wrapper must not hand root to LSafe: a sudo-prefixed read is
     // still executed as root, so it asks first.
     for command in [
         "sudo df -h",
@@ -196,27 +204,35 @@ fn sudo_is_never_an_auto_approved_read() {
         "/usr/bin/sudo ps aux",
     ] {
         let got = classify(command);
-        assert_eq!(got.level, Level::L2, "{command} must not run unattended");
-        assert_ne!(got.level, Level::L1, "{command} must never be L1");
+        assert_eq!(
+            got.level,
+            Level::LReview,
+            "{command} must not run unattended"
+        );
+        assert_ne!(got.level, Level::LSafe, "{command} must never be LSafe");
     }
 }
 
 #[test]
 fn a_wrapper_flag_value_is_not_the_verb() {
     // `sudo -u postgres pg_dump`: the flag's value reads as the verb — unknown,
-    // so L3. Refused rather than guessed.
+    // so LDanger. Refused rather than guessed.
     let got = classify("sudo -u postgres pg_dump db");
-    assert_eq!(got.level, Level::L3);
+    assert_eq!(got.level, Level::LDanger);
 }
 
 #[test]
 fn env_assignments_are_never_seen_through() {
     // An assignment can rewrite what the verb does (`LD_PRELOAD`) and hides the
-    // program it runs: unknown family, L3, ungrantable.
+    // program it runs: unknown family, LDanger, ungrantable.
     let got = classify("env LD_PRELOAD=/tmp/e.so df -h");
-    assert_eq!(got.level, Level::L3);
+    assert_eq!(got.level, Level::LDanger);
     assert_eq!(got.family, "env LD_PRELOAD=/tmp/e.so df -h");
-    assert_eq!(classify("env").level, Level::L2, "the bare dump stays L2");
+    assert_eq!(
+        classify("env").level,
+        Level::LReview,
+        "the bare dump stays LReview"
+    );
 }
 
 #[test]
@@ -230,7 +246,7 @@ fn an_ambiguous_command_never_carries_a_grantable_family() {
     ];
     for (command, first_segment_family) in cases {
         let got = classify(command);
-        assert_eq!(got.level, Level::L3, "{command} must be L3");
+        assert_eq!(got.level, Level::LDanger, "{command} must be LDanger");
         assert_ne!(got.family, first_segment_family, "{command} family");
         assert!(
             got.family.contains(['|', ';', '&']),
@@ -288,7 +304,7 @@ fn classification_output_feeds_the_policy_matrix() {
             true,
             Decision::Refused(Refusal::NotAuthorized),
         ),
-        // `cat` is not in this agent's matrix: an L2 secret read never asks, it refuses.
+        // `cat` is not in this agent's matrix: an LReview secret read never asks, it refuses.
         (
             "cat /etc/agentgate/.env",
             true,
@@ -339,7 +355,7 @@ allowed_families = ["df", "docker ps"]
             "{command} must not be caught by the blacklist"
         );
         let got = classify(command);
-        assert_eq!(got.level, Level::L3, "{command} must be L3");
+        assert_eq!(got.level, Level::LDanger, "{command} must be LDanger");
         let decision = cfg.evaluate(&PolicyCheck {
             agent: "agent1",
             target_host: "host1",

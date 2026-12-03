@@ -11,6 +11,7 @@ use domain::config::GatewayConfig;
 use domain::error::CoreError;
 use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{ApprovalRequest, DecisionOutcome, Grant, Level};
+use domain::request::REQUEST_TTL;
 use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
 use gateway::http_server::router;
@@ -145,7 +146,7 @@ fn decision_body(id: &str, decision: &str, decided_by: &str, reason: Option<&str
     )
 }
 
-/// Submit an L3 command and return the open request's id.
+/// Submit an LDanger command and return the open request's id.
 async fn open_request(harness: &Harness, pair: &(PrivateKey, String)) -> String {
     let body = format!(
         "{{\"command\":\"docker restart nginx\",\"host\":\"host1\",\"user\":\"agent\",\"ts\":{}}}",
@@ -203,7 +204,7 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
         .await
         .expect("grant check")
         .expect("grant placed on the resolved scope");
-    assert!(ttl <= DEFAULT_GRANT_TTL, "2 h TTL: {ttl:?}");
+    assert!(ttl <= DEFAULT_GRANT_TTL, "5 min TTL: {ttl:?}");
 
     let decisions = harness.logs.decisions();
     assert_eq!(decisions.len(), 1, "one decision row");
@@ -482,11 +483,11 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
                 agent: "agent1".into(),
                 target_host: "host1".into(),
                 family: "docker restart".into(),
-                level: Level::L3,
+                level: Level::LDanger,
                 command_raw: "docker restart nginx".into(),
                 host_key: "ssh-ed25519 AAAA_PINNED host1".into(),
             },
-            Duration::from_secs(300),
+            REQUEST_TTL,
         )
         .await
         .expect("create");

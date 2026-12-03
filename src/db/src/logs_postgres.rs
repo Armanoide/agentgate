@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     agent text NOT NULL,
     target_host text NOT NULL,
     family text NOT NULL,
-    level text NOT NULL CHECK (level IN ('L1','L2','L3')),
+    level text NOT NULL CHECK (level IN ('LSafe','LReview','LDanger')),
     outcome text NOT NULL CHECK (outcome IN ('approved','denied','auto_grant','expired')),
     decided_by text NOT NULL,
     reason text,
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS commands (
     ts timestamptz NOT NULL,
     agent text NOT NULL,
     target_host text NOT NULL,
-    level text NOT NULL CHECK (level IN ('L1','L2','L3')),
+    level text NOT NULL CHECK (level IN ('LSafe','LReview','LDanger')),
     family text NOT NULL,
     command_raw text NOT NULL,
     status text NOT NULL CHECK (status IN ('executed','denied','pending','out_of_allowlist')),
@@ -406,9 +406,9 @@ fn decision_chain_from_row(row: &Row) -> Result<ChainEntry<DecisionRecord>, Core
 
 fn level_name(level: Level) -> &'static str {
     match level {
-        Level::L1 => "L1",
-        Level::L2 => "L2",
-        Level::L3 => "L3",
+        Level::LSafe => "LSafe",
+        Level::LReview => "LReview",
+        Level::LDanger => "LDanger",
     }
 }
 
@@ -442,9 +442,9 @@ fn parse_outcome(text: &str) -> Result<DecisionOutcome, CoreError> {
 
 fn parse_level(text: &str) -> Result<Level, CoreError> {
     match text {
-        "L1" => Ok(Level::L1),
-        "L2" => Ok(Level::L2),
-        "L3" => Ok(Level::L3),
+        "LSafe" => Ok(Level::LSafe),
+        "LReview" => Ok(Level::LReview),
+        "LDanger" => Ok(Level::LDanger),
         other => Err(CoreError::LogStore(format!("unknown level: {other}"))),
     }
 }

@@ -7,6 +7,7 @@ use domain::model::{
     ApprovalRequest, Command, CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, Grant,
     Level, LogFilter, SignatureRequest,
 };
+use domain::request::REQUEST_TTL;
 use memory::{
     MemoryApprovalStore, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore, MemorySignerClient,
     MemoryTargetExecutor,
@@ -69,7 +70,7 @@ async fn memory_log_store_appends_and_searches() {
         ts: SystemTime::now(),
         agent: "agent1".into(),
         target_host: "host1".into(),
-        level: Level::L3,
+        level: Level::LDanger,
         family: "docker restart".into(),
         command_raw: "docker restart nginx".into(),
         status: CommandStatus::Executed,
@@ -83,7 +84,7 @@ async fn memory_log_store_appends_and_searches() {
             agent: "agent1".into(),
             target_host: "host1".into(),
             family: "docker restart".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             outcome: DecisionOutcome::Approved,
             decided_by: "operatorA".into(),
             reason: None,
@@ -95,7 +96,7 @@ async fn memory_log_store_appends_and_searches() {
     let hits = store
         .search(&LogFilter {
             agent: Some("agent1".into()),
-            level: Some(Level::L3),
+            level: Some(Level::LDanger),
             pattern: Some("nginx".into()),
             ..Default::default()
         })
@@ -168,7 +169,7 @@ async fn memory_grant_store_re_put_overrides_previous_ttl() {
     store.put(&grant, Duration::from_secs(7200)).await.unwrap();
     store.put(&grant, Duration::from_millis(100)).await.unwrap();
 
-    // The 2 h TTL is gone: the scope expires on the short one.
+    // The short TTL wins: the scope expires on the short one.
     // std::thread::sleep — core's dev-deps do not enable tokio's "time" feature.
     std::thread::sleep(Duration::from_millis(150));
     assert!(store
@@ -208,7 +209,7 @@ fn approval_request(family: &str) -> ApprovalRequest {
         agent: "agent1".into(),
         target_host: "host1".into(),
         family: family.into(),
-        level: Level::L3,
+        level: Level::LDanger,
         command_raw: format!("{family} nginx"),
         host_key: "".into(),
     }
@@ -219,20 +220,11 @@ async fn memory_approval_store_rejects_duplicate_scope() {
     let store = MemoryApprovalStore::default();
     let request = approval_request("docker restart");
 
-    assert!(store
-        .create(&request, Duration::from_secs(300))
-        .await
-        .unwrap());
-    assert!(!store
-        .create(&request, Duration::from_secs(300))
-        .await
-        .unwrap());
+    assert!(store.create(&request, REQUEST_TTL).await.unwrap());
+    assert!(!store.create(&request, REQUEST_TTL).await.unwrap());
     // a different scope is not blocked
     let other = approval_request("systemctl restart");
-    assert!(store
-        .create(&other, Duration::from_secs(300))
-        .await
-        .unwrap());
+    assert!(store.create(&other, REQUEST_TTL).await.unwrap());
     assert_eq!(store.requests().len(), 2);
 }
 
@@ -250,10 +242,7 @@ async fn memory_approval_store_expires_after_ttl() {
     assert!(store.requests().is_empty(), "expired request is not live");
     // NX parity: the lapsed request still occupies the key (safety window),
     // so re-create refuses instead of overwriting it
-    assert!(!store
-        .create(&request, Duration::from_secs(300))
-        .await
-        .unwrap());
+    assert!(!store.create(&request, REQUEST_TTL).await.unwrap());
 }
 
 #[tokio::test]
@@ -261,10 +250,7 @@ async fn memory_approval_store_get_reports_expiry_without_pruning() {
     let clock = std::sync::Arc::new(memory::MemoryClock::default());
     let store = MemoryApprovalStore::with_clock(clock.clone());
     let request = approval_request("docker restart");
-    store
-        .create(&request, Duration::from_secs(300))
-        .await
-        .unwrap();
+    store.create(&request, REQUEST_TTL).await.unwrap();
 
     let (fetched, expired) = store
         .get("agent1", "docker restart", "host1")
@@ -290,7 +276,7 @@ async fn memory_approval_store_get_reports_expiry_without_pruning() {
 async fn memory_approval_store_requests_returns_only_live_ones() {
     let store = MemoryApprovalStore::default();
     let live = approval_request("docker restart");
-    store.create(&live, Duration::from_secs(300)).await.unwrap();
+    store.create(&live, REQUEST_TTL).await.unwrap();
     let short = approval_request("systemctl restart");
     store
         .create(&short, Duration::from_millis(100))
@@ -367,11 +353,11 @@ fn matched_raws(records: &[CommandRecord]) -> Vec<String> {
 async fn journal() -> MemoryLogStore {
     let store = MemoryLogStore::default();
     let rows = [
-        logged("agent1", "host1", Level::L1, "df", "df -h", 0),
+        logged("agent1", "host1", Level::LSafe, "df", "df -h", 0),
         logged(
             "agent1",
             "host2",
-            Level::L3,
+            Level::LDanger,
             "docker restart",
             "docker restart nginx",
             60,
@@ -379,7 +365,7 @@ async fn journal() -> MemoryLogStore {
         logged(
             "agent2",
             "host1",
-            Level::L2,
+            Level::LReview,
             "cat",
             "cat /etc/app/.env",
             120,
@@ -387,7 +373,7 @@ async fn journal() -> MemoryLogStore {
         logged(
             "agent2",
             "host2",
-            Level::L3,
+            Level::LDanger,
             "systemctl restart",
             "systemctl restart nginx",
             180,
@@ -433,17 +419,17 @@ async fn memory_log_store_search_applies_each_filter_and_combinations() {
             vec!["cat /etc/app/.env", "df -h"],
         ),
         (
-            "level L1",
+            "level LSafe",
             LogFilter {
-                level: Some(Level::L1),
+                level: Some(Level::LSafe),
                 ..Default::default()
             },
             vec!["df -h"],
         ),
         (
-            "level L3",
+            "level LDanger",
             LogFilter {
-                level: Some(Level::L3),
+                level: Some(Level::LDanger),
                 ..Default::default()
             },
             vec!["docker restart nginx", "systemctl restart nginx"],
@@ -497,7 +483,7 @@ async fn memory_log_store_search_applies_each_filter_and_combinations() {
             "agent + level",
             LogFilter {
                 agent: Some("agent1".into()),
-                level: Some(Level::L3),
+                level: Some(Level::LDanger),
                 ..Default::default()
             },
             vec!["docker restart nginx"],
@@ -525,7 +511,7 @@ async fn memory_log_store_search_applies_each_filter_and_combinations() {
             LogFilter {
                 agent: Some("agent1".into()),
                 target_host: Some("host1".into()),
-                level: Some(Level::L1),
+                level: Some(Level::LSafe),
                 pattern: Some("df".into()),
                 from: Some(at(0)),
                 to: Some(at(60)),

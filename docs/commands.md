@@ -34,9 +34,9 @@ agentgate run "df -h" host1 \
 - `<command>` is the command text, `<host>` the target host. `--user` selects the target Unix user (default `agent`).
 - Flag wins, then env, then the client config file: `--gateway` ← `$AGENTGATE_GATEWAY_URL` ← `gateway_url`, `--agent-key` ← `$AGENTGATE_AGENT_KEY` ← `agent_key`, `--gateway-ca` ← `$AGENTGATE_GATEWAY_CA` ← `gateway_ca` (https:// URLs only, unset means system roots). Missing gateway URL or agent key after all three sources: `missing gateway URL — pass --gateway, set $AGENTGATE_GATEWAY_URL or add gateway_url to <path>` / `missing agent key — …`, exit 2.
 - The agent key must be an owner-only (`chmod 600`) OpenSSH Ed25519 key — the client refuses anything else, exit 2.
-- L1 read: the gateway answers `executed`, stdout carries the target command's output (secrets redacted) and the exit code is the target command's own.
+- LSafe read: the gateway answers `executed`, stdout carries the target command's output (secrets redacted) and the exit code is the target command's own.
 
-Approval wait — an L2/L3 command with no valid grant comes back `pending` and the client blocks:
+Approval wait — an LReview/LDanger command with no valid grant comes back `pending` and the client blocks:
 
 ```text
 [waiting approval a7f2-9c3d]
@@ -46,11 +46,11 @@ Approval wait — an L2/L3 command with no valid grant comes back `pending` and 
 - The client then polls `POST /api/status` every 750 ms until the operator resolves:
   - `granted` → re-submits `/api/command`, the gateway executes through the grant, output is printed, exit code is the target's;
   - `declined` → stderr `[approval declined]`, exit 6;
-  - `expired` (nobody answered within the request's 5-minute TTL) → stderr `[approval request expired]`, exit 7.
+  - `expired` (nobody answered within the configured request TTL (default 5 min)) → stderr `[approval request expired]`, exit 7.
 
 ## agentgate approve
 
-Approve an open approval request: POST `/api/decision` with the request id — the gateway resolves the id to its scope, guards the host pin, places a grant for (agent, family, host) with a 2-hour TTL and journals the decision under `decided_by`. The CLI never opens Redis or Postgres.
+Approve an open approval request: POST `/api/decision` with the request id — the gateway resolves the id to its scope, guards the host pin, places a grant for (agent, family, host) with the configured grant TTL (default 5 min) and journals the decision under `decided_by`. The CLI never opens Redis or Postgres.
 
 - `agentgate approve <request-id> [--config <path>]`
 

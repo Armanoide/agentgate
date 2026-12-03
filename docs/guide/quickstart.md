@@ -82,7 +82,7 @@ agentgate-signer /etc/agentgate/signer.toml
 
 ## Run a command from an agent
 
-An L1 read executes immediately:
+An LSafe read executes immediately:
 
 ```sh
 agentgate run "df -h" host1 \
@@ -98,7 +98,7 @@ agentgate run "df -h" host1 \
 
 ## Approval flow
 
-An L2/L3 command without a valid grant returns `pending` and the client blocks:
+An LReview/LDanger command without a valid grant returns `pending` and the client blocks:
 
 ```text
 [waiting approval a7f2-9c3d]
@@ -112,7 +112,7 @@ agentgate approve a7f2-9c3d
 agentgate deny a7f2-9c3d --reason "not today"
 ```
 
-Approval places a **grant** for (agent, family, host) with a 2-hour TTL and journals the decision under `$USER`; the waiting client then re-submits the command and it executes. Denial journals the refusal with your reason and the client exits 6. If nobody answers, the request expires after 5 minutes and the client exits 7 — resubmit to ask again.
+Approval places a **grant** for (agent, family, host) with the configured grant TTL (default 5 min) and journals the decision under `$USER`; the waiting client then re-submits the command and it executes. Denial journals the refusal with your reason and the client exits 6. If nobody answers, the request expires after the configured request TTL (default 5 min) and the client exits 7 — resubmit to ask again.
 
 `approve` / `deny` POST `/api/decision` with the request id — the gateway resolves the id to its scope, guards the host pin and runs the flow. The CLI never opens Redis or Postgres and never reads `gateway.toml`; it needs only the client config (URL + key, see above). The request id is the only accepted form — the legacy `<agent> <family> <host>` scope arguments are gone.
 
@@ -134,7 +134,7 @@ Both forms download the tagged source into a scratch dir under `/tmp` (removed o
 
 ## MCP approval surface
 
-`agentgate-mcp` — an MCP server that exposes one tool, `run(command, host, user)` — lets opencode (or any MCP client) call the gateway through the session. For L1 commands the tool returns immediately. For L2/L3 commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
+`agentgate-mcp` — an MCP server that exposes one tool, `run(command, host, user)` — lets opencode (or any MCP client) call the gateway through the session. For LSafe commands the tool returns immediately. For LReview/LDanger commands, the server opens a native approval form in the session: the operator sees the command, the level and the decision (`approve` / `deny`) — the agent never sees or answers that form.
 
 Enrollment is host-local and never belongs in a shared or public repository. The server resolves its values flag → env → client config file, so the host-specific gateway URL, key and CA live in the user's client config (`~/.config/agentgate/config.toml`) — the same file `agentgate run` uses, and never the gateway's `gateway.toml`:
 

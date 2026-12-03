@@ -95,9 +95,9 @@ signer_socket = "/run/agentgate/signer.sock"
 // chain re-hashes these records and any drift breaks verification.
 fn level(text: &str) -> Level {
     match text {
-        "L1" => Level::L1,
-        "L2" => Level::L2,
-        "L3" => Level::L3,
+        "LSafe" => Level::LSafe,
+        "LReview" => Level::LReview,
+        "LDanger" => Level::LDanger,
         other => panic!("unknown level {other}"),
     }
 }
@@ -209,7 +209,7 @@ async fn postgres_log_store_against_sandbox() {
             agent: "a1".into(),
             target_host: "host1".into(),
             family: "docker restart".into(),
-            level: Level::L2,
+            level: Level::LReview,
             outcome: DecisionOutcome::Approved,
             decided_by: "operatorA".into(),
             reason: None,
@@ -220,7 +220,7 @@ async fn postgres_log_store_against_sandbox() {
             agent: "a2".into(),
             target_host: "host1".into(),
             family: "rm file".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             outcome: DecisionOutcome::Denied,
             decided_by: "operatorA".into(),
             reason: Some("too risky".into()),
@@ -231,7 +231,7 @@ async fn postgres_log_store_against_sandbox() {
             agent: "a1".into(),
             target_host: "host2".into(),
             family: "git pull".into(),
-            level: Level::L1,
+            level: Level::LSafe,
             outcome: DecisionOutcome::AutoGrant,
             decided_by: "auto_grant".into(),
             reason: None,
@@ -299,14 +299,14 @@ async fn postgres_log_store_against_sandbox() {
         .map(|r| r.get(0))
         .collect();
 
-    // 2. Commands: two FK-linked to the decisions above, one L1 auto
+    // 2. Commands: two FK-linked to the decisions above, one LSafe auto
     //    (decision_id NULL). Chain verified from raw rows via core.
     let commands = [
         CommandRecord {
             ts: at(6),
             agent: "a1".into(),
             target_host: "host1".into(),
-            level: Level::L2,
+            level: Level::LReview,
             family: "docker restart".into(),
             command_raw: "docker restart api".into(),
             status: CommandStatus::Executed,
@@ -317,7 +317,7 @@ async fn postgres_log_store_against_sandbox() {
             ts: at(7),
             agent: "a2".into(),
             target_host: "host1".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             family: "systemctl restart".into(),
             command_raw: "systemctl restart nginx".into(),
             status: CommandStatus::Denied,
@@ -328,7 +328,7 @@ async fn postgres_log_store_against_sandbox() {
             ts: at(8),
             agent: "a1".into(),
             target_host: "host2".into(),
-            level: Level::L1,
+            level: Level::LSafe,
             family: "docker ps".into(),
             command_raw: "docker ps".into(),
             status: CommandStatus::Executed,
@@ -383,7 +383,7 @@ async fn postgres_log_store_against_sandbox() {
             ts: at(9),
             agent: "a1".into(),
             target_host: "host1".into(),
-            level: Level::L2,
+            level: Level::LReview,
             family: "docker restart".into(),
             command_raw: "docker restart ghost".into(),
             status: CommandStatus::Pending,
@@ -426,7 +426,7 @@ async fn postgres_log_store_against_sandbox() {
 
     let by_level = store
         .search(&LogFilter {
-            level: Some(Level::L3),
+            level: Some(Level::LDanger),
             ..Default::default()
         })
         .await
@@ -487,7 +487,7 @@ async fn concurrent_appends_keep_a_single_valid_chain() {
             ts: t0 + Duration::from_secs(8 - i),
             agent: format!("c{i}"),
             target_host: "host1".into(),
-            level: Level::L2,
+            level: Level::LReview,
             family: "docker restart".into(),
             command_raw: format!("docker restart api {i}"),
             status: CommandStatus::Executed,
@@ -561,7 +561,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
             ts: at(0),
             agent: "a1".into(),
             target_host: "host1".into(),
-            level: Level::L1,
+            level: Level::LSafe,
             family: "docker restart".into(),
             command_raw: "docker restart api".into(),
             status: CommandStatus::Executed,
@@ -575,7 +575,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
             ts: at(1),
             agent: "a1".into(),
             target_host: "host1".into(),
-            level: Level::L1,
+            level: Level::LSafe,
             family: "docker restart".into(),
             command_raw: "docker restart worker".into(),
             status: CommandStatus::Executed,
@@ -590,7 +590,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
             agent: "a1".into(),
             target_host: "host1".into(),
             family: "docker restart".into(),
-            level: Level::L3,
+            level: Level::LDanger,
             outcome: DecisionOutcome::Approved,
             decided_by: "operatorA".into(),
             reason: None,
@@ -649,7 +649,7 @@ async fn out_of_order_ts_appends_read_back_in_linkage_order() {
                 ts: at(s),
                 agent: "agent1".into(),
                 target_host: "host1".into(),
-                level: Level::L1,
+                level: Level::LSafe,
                 family: "docker restart".into(),
                 command_raw: format!("docker restart api {s}"),
                 status: CommandStatus::Executed,
