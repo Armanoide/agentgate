@@ -10,6 +10,14 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked --bin agentgate --bin agentgate-signer
 
+# Web console — SPA built once, served by the gateway binary at runtime.
+FROM node:22-bookworm AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 # ca-certificates only: the binaries use rustls + ring (statically linked —
 # Cargo.lock has no openssl-sys), so no OpenSSL runtime package is needed.
 FROM debian:bookworm-slim
@@ -18,6 +26,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /workspace/target/release/agentgate /usr/local/bin/agentgate
 COPY --from=builder /workspace/target/release/agentgate-signer /usr/local/bin/agentgate-signer
+COPY --from=web /web/dist /srv/agentgate/console
 
 # MIT — see LICENSE.
 LABEL org.opencontainers.image.title="AgentGate" \

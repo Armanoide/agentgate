@@ -1,4 +1,4 @@
-//! The six ports (I/O boundaries). Adapters live in the `db` and `memory`
+//! The eight ports (I/O boundaries). Adapters live in the `db` and `memory`
 //! crates; tests run against the in-memory adapters in `memory`.
 
 use async_trait::async_trait;
@@ -113,4 +113,40 @@ pub trait SignerClient: Send + Sync {
 pub trait TargetExecutor: Send + Sync {
     /// Execute the command on the target with the given throwaway creds.
     async fn execute(&self, command: &Command, creds: &SshCreds) -> Result<ExecOutput, CoreError>;
+}
+
+/// Port: operator accounts (Postgres adapter). Passwords arrive pre-hashed —
+/// hashing is the console use-case's job, never a caller's.
+#[async_trait]
+pub trait UserStore: Send + Sync {
+    /// Number of accounts — the bootstrap policy reads it (0 = open).
+    async fn count(&self) -> Result<usize, CoreError>;
+
+    /// Create an account. A duplicate username must fail (unique constraint).
+    async fn create(&self, username: &str, password_hash: &str) -> Result<(), CoreError>;
+
+    /// Insert the first account only while the table is empty — `true` when
+    /// created, `false` when an account already exists. Atomic: the emptiness
+    /// test and the insert are one step (the Postgres adapter holds a
+    /// transaction-scoped advisory lock across them), so two racing bootstraps
+    /// cannot both win (a `count`-then-`create` pair can).
+    async fn create_if_empty(&self, username: &str, password_hash: &str)
+        -> Result<bool, CoreError>;
+
+    /// The stored password hash for `username`, None if unknown.
+    async fn get_by_username(&self, username: &str) -> Result<Option<String>, CoreError>;
+}
+
+/// Port: console sessions (Redis adapter, native TTL). A session is an
+/// ephemeral proof of login — it unlocks nothing beyond the console.
+#[async_trait]
+pub trait SessionStore: Send + Sync {
+    /// Store a session token for `username` with the given TTL.
+    async fn create(&self, token: &str, username: &str, ttl: Duration) -> Result<(), CoreError>;
+
+    /// The username behind a live token, None if absent or expired.
+    async fn get(&self, token: &str) -> Result<Option<String>, CoreError>;
+
+    /// Delete a session (logout). Idempotent.
+    async fn delete(&self, token: &str) -> Result<(), CoreError>;
 }

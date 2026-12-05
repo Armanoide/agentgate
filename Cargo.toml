@@ -25,6 +25,7 @@ memory = { path = "src/memory" }
 fixtures = { path = "src/fixtures" }
 client = { path = "src/client" }
 anyhow = "1"
+argon2 = "0.6"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 axum = "0.8"
@@ -33,7 +34,7 @@ base64 = "0.22"
 chrono = "0.4"
 libc = "0.2"
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", default-features = false, features = ["trace"] }
+tower-http = { version = "0.6", default-features = false, features = ["trace", "fs"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 redis = { version = "1.8", features = ["tokio-comp"] }
 regex = "1"

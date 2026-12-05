@@ -18,7 +18,7 @@ use gateway::auth::{parse_registered_keys, STATUS_NAMESPACE};
 use gateway::http_server::router;
 use memory::{
     Clock, MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
-    MemorySignerClient, MemoryTargetExecutor, SystemClock,
+    MemorySessionStore, MemorySignerClient, MemoryTargetExecutor, MemoryUserStore, SystemClock,
 };
 use ssh_key::{HashAlg, PrivateKey};
 use std::sync::Arc;
@@ -140,6 +140,8 @@ fn harness_with_stores(
         grants,
         requests: requests_handle.clone(),
         signer: Arc::new(MemorySignerClient),
+        users: Arc::new(MemoryUserStore::default()),
+        sessions: Arc::new(MemorySessionStore::default()),
     };
     Harness {
         state,

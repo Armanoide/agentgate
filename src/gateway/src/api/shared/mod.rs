@@ -4,7 +4,8 @@ pub(crate) mod auth;
 
 use crate::auth::RegisteredKey;
 use application::ports::{
-    ApprovalStore, CredsProvider, GrantStore, LogStore, SignerClient, TargetExecutor,
+    ApprovalStore, CredsProvider, GrantStore, LogStore, SessionStore, SignerClient, TargetExecutor,
+    UserStore,
 };
 use axum::{
     http::StatusCode,
@@ -28,6 +29,8 @@ pub struct AppState {
     pub grants: Arc<dyn GrantStore>,
     pub requests: Arc<dyn ApprovalStore>,
     pub signer: Arc<dyn SignerClient>,
+    pub users: Arc<dyn UserStore>,
+    pub sessions: Arc<dyn SessionStore>,
 }
 
 /// Wire format — French field names as the contract documents.

@@ -26,7 +26,9 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use db::{build_approval_store, build_grant_store, build_log_store};
+use db::{
+    build_approval_store, build_grant_store, build_log_store, build_session_store, build_user_store,
+};
 use domain::config::GatewayConfig;
 use domain::grant::DEFAULT_GRANT_TTL;
 use domain::hash_chain::GENESIS_HASH;
@@ -335,6 +337,8 @@ async fn real_state(config: GatewayConfig) -> AppState {
     let logs = build_log_store(&config).expect("logs builds");
     let grants = build_grant_store(&config).expect("grants build");
     let requests = build_approval_store(&config).expect("requests builds");
+    let users = build_user_store(&config).expect("users build");
+    let sessions = build_session_store(&config).expect("sessions build");
     AppState {
         config,
         keys,
@@ -344,6 +348,8 @@ async fn real_state(config: GatewayConfig) -> AppState {
         grants: Arc::from(grants),
         requests: Arc::from(requests),
         signer: Arc::from(signer_client),
+        users: Arc::from(users),
+        sessions: Arc::from(sessions),
     }
 }
 

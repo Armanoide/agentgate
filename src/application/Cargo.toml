@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 domain = { workspace = true }
+argon2 = { workspace = true }
 async-trait = { workspace = true }
 rand_core = { workspace = true }
 tracing = { workspace = true }

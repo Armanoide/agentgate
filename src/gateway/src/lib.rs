@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod console;
 pub mod creds_openbao;
 pub mod error;
 pub mod http_server;

@@ -8,14 +8,22 @@ use crate::api::{command, decision, status, AppState};
 use crate::auth::parse_registered_keys;
 use crate::wire::wire;
 use anyhow::Context;
-use axum::{http::StatusCode, Router};
+use axum::{
+    http::{header, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    Router,
+};
 use domain::config::GatewayConfig;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::{
     DefaultMakeSpan, DefaultOnFailure, DefaultOnRequest, DefaultOnResponse, TraceLayer,
 };
 use tracing::Level;
+
+/// Where the built console lives in the image (`web/dist` baked at build).
+const CONSOLE_DIR: &str = "/srv/agentgate/console";
 
 pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     tracing_subscriber::fmt().init();
@@ -72,29 +80,61 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// The router — every endpoint under `/api`. In-process tests exercise this
-/// directly via tower oneshot; TLS is only for the real binary.
+/// The router — API and console JSON under `/api` and `/console`, the SPA
+/// static surface everywhere else. In-process tests exercise this directly
+/// via tower oneshot; TLS is only for the real binary.
 pub fn router(state: AppState) -> Router {
     let routes_api = Router::new()
         .merge(command::routes())
         .merge(status::routes())
         .merge(decision::routes())
+        // an unknown /api/* path is a 404, never the SPA index served by the
+        // outer fallback once the console is baked in
+        .fallback(not_found_response)
+        .with_state(state.clone());
+    let routes_console = crate::console::routes()
+        .fallback(not_found_response)
         .with_state(state);
-    Router::new()
+    let app = Router::new()
         .nest("/api", routes_api)
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
-                .on_request(DefaultOnRequest::new().level(Level::INFO))
-                .on_response(DefaultOnResponse::new().level(Level::INFO))
-                .on_failure(DefaultOnFailure::new().level(Level::ERROR)),
+        .nest("/console", routes_console);
+    let app = if Path::new(CONSOLE_DIR).join("index.html").exists() {
+        // SPA: real files serve as themselves, any other GET gets index.html.
+        app.fallback_service(
+            ServeDir::new(CONSOLE_DIR)
+                .fallback(ServeFile::new(format!("{CONSOLE_DIR}/index.html"))),
         )
-        .fallback(fallback)
+    } else {
+        // Console not baked into this image — `/` says so plainly, never 404.
+        app.fallback(console_unavailable)
+    };
+    app.layer(
+        TraceLayer::new_for_http()
+            .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+            .on_request(DefaultOnRequest::new().level(Level::INFO))
+            .on_response(DefaultOnResponse::new().level(Level::INFO))
+            .on_failure(DefaultOnFailure::new().level(Level::ERROR)),
+    )
 }
 
-/// Unmatched routes (e.g. the retired root paths) answer with a plain 404.
-async fn fallback() -> (StatusCode, &'static str) {
-    (StatusCode::NOT_FOUND, "Not Found")
+/// The 404 for unknown paths — the same answer the SPA-less fallback gives, so
+/// `/api/*` and `/console/*` misses read identically everywhere.
+async fn not_found_response() -> Response {
+    (StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+/// No console in the image: `/` answers with a plain notice, static paths 404.
+async fn console_unavailable(uri: Uri) -> Response {
+    if uri.path() == "/" {
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "console unavailable",
+        )
+            .into_response()
+    } else {
+        not_found_response().await
+    }
 }
 
 /// Fail-closed: exactly one of cert/key aborts the boot; plain HTTP only when neither is set (trusted LAN).

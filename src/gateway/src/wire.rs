@@ -8,8 +8,8 @@ use anyhow::Context;
 use domain::config::GatewayConfig;
 #[cfg(feature = "fake-backend")]
 use memory::{
-    MemoryApprovalStore, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore, MemorySignerClient,
-    MemoryTargetExecutor,
+    MemoryApprovalStore, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore, MemorySessionStore,
+    MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
 };
 #[cfg(feature = "fake-backend")]
 use std::sync::Arc;
@@ -27,6 +27,8 @@ pub(crate) fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::
         grants: Arc::new(MemoryGrantStore::default()),
         requests: Arc::new(MemoryApprovalStore::default()),
         signer: Arc::new(MemorySignerClient),
+        users: Arc::new(MemoryUserStore::default()),
+        sessions: Arc::new(MemorySessionStore::default()),
     })
 }
 
@@ -40,6 +42,8 @@ pub(crate) fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::
     let grants = db::build_grant_store(config).context("grant store")?;
     let requests = db::build_approval_store(config).context("approval store")?;
     let logs = db::build_log_store(config).context("log store")?;
+    let users = db::build_user_store(config).context("user store")?;
+    let sessions = db::build_session_store(config).context("session store")?;
     Ok(AppState {
         config: config.clone(),
         keys,
@@ -49,5 +53,7 @@ pub(crate) fn wire(config: &GatewayConfig, keys: Vec<RegisteredKey>) -> anyhow::
         grants: std::sync::Arc::from(grants),
         requests: std::sync::Arc::from(requests),
         signer: std::sync::Arc::from(signer),
+        users: std::sync::Arc::from(users),
+        sessions: std::sync::Arc::from(sessions),
     })
 }

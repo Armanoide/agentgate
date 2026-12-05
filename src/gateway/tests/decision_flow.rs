@@ -17,7 +17,7 @@ use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE, DECISION_NAMESPACE, S
 use gateway::http_server::router;
 use memory::{
     MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
-    MemorySignerClient, MemoryTargetExecutor,
+    MemorySessionStore, MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
 };
 use rand_core::OsRng;
 use serde_json::Value;
@@ -85,6 +85,8 @@ fn harness_with_clock(config: GatewayConfig, clock: Arc<MemoryClock>) -> Harness
         grants: grants.clone(),
         requests: requests.clone(),
         signer: Arc::new(MemorySignerClient),
+        users: Arc::new(MemoryUserStore::default()),
+        sessions: Arc::new(MemorySessionStore::default()),
     };
     Harness {
         state,

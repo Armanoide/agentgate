@@ -42,6 +42,7 @@ AGENTGATE_CONFIG=/etc/agentgate/gateway.toml agentgate serve
 - Config resolution order: `--config` → `$AGENTGATE_CONFIG` → `/etc/agentgate/gateway.toml`. An empty value counts as missing and falls through to the next source.
 - Boot applies pending schema migrations before serving: each migration runs in its own transaction and is journalled in `schema_migrations` (idempotent); a failed migration aborts the boot (exit 1).
 - TLS is optional: `tls_cert` and `tls_key` both set → the agent API serves TLS; both absent → plain HTTP, logged with `gateway serving plain HTTP — trusted LAN only` (trusted LAN only, nothing else). Exactly one set aborts the boot with `tls_cert and tls_key must be set together — half a TLS config is refused` (fail-closed).
+- The same port also serves the web console: `/console/*` JSON (bootstrap, signup, login, session, logout) and the static SPA from `/srv/agentgate/console` (absent directory: `/` answers `console unavailable`, static paths 404).
 - On success the daemon logs `gateway serving TLS` or `gateway serving plain HTTP — trusted LAN only` with its `listen` address and agent count, then blocks forever.
 - Any boot failure prints `gateway: <error>` on stderr and exits 1.
 

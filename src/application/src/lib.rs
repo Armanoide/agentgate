@@ -3,6 +3,7 @@
 //! no HTTP types, no store implementations.
 
 pub mod command;
+pub mod console;
 pub mod decision;
 pub mod decisions;
 pub mod ports;

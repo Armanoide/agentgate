@@ -24,9 +24,9 @@ agent (agent1)                      gateway                          target (hos
 | Crate | Responsibility |
 |---|---|
 | `domain` | Pure logic, zero I/O: command model, levels, exit codes, classification, forbidden patterns, policy, grant matching, hash chain, redaction, config types, the wire contract. |
-| `application` | Use-cases and ports: the six port traits (`ports`), the approve/deny flows (`decisions`, `decision`), the submit flow (`command`). Orchestration over the ports — no HTTP types, no store implementations. |
-| `gateway` | Transport + I/O adapters: HTTP/TLS front (`/api/command`, `/api/status`, `/api/decision`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
-| `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Redis grant store, Redis approval-request store. |
+| `application` | Use-cases and ports: the eight port traits (`ports`), the approve/deny flows (`decisions`, `decision`), the submit flow (`command`), the console accounts and sessions (`console`). Orchestration over the ports — no HTTP types, no store implementations. |
+| `gateway` | Transport + I/O adapters: HTTP/TLS front (`/api/command`, `/api/status`, `/api/decision`, plus `/console/*` JSON with the SPA served at `/`), signature auth (one namespace per endpoint), OpenBao creds provider, SSH executor, signer socket client, the background verification job. |
+| `db` | Storage adapters: Postgres 16 journal (hash-chained `commands` + `decisions`), Postgres users table (console accounts, argon2id), Redis grant store, Redis approval-request store, Redis sessions. |
 | `signer` | The enforcement point: a separate binary under a dedicated Unix user that answers signing requests over a Unix socket, only with a valid grant in Redis. |
 | `client` | The agent-facing library behind `agentgate run`: sign, POST (`/api/command`, `/api/status`, `/api/decision`), poll, wait, exit code; client config resolution (flag > env > file). |
 | `cli` | Terminal glue: the single `agentgate` binary dispatching `serve` / `run` / `approve` / `deny` / `identity` — approve/deny POST `/api/decision`, the CLI never touches the stores. Honest exit codes. |
@@ -44,6 +44,7 @@ agent (agent1)                      gateway                          target (hos
 | `GrantStore` | Redis | Native TTL; key `agentgate:grant:<agent>:<family>:<host>`. |
 | `ApprovalStore` | Redis | Open requests, 5-min TTL, one per (agent, family, host); id→scope mapping for `approve <id>`. |
 | `LogStore` | Postgres 16 | `commands` + `decisions`, every row hash-chained. |
+| `UserStore` / `SessionStore` | Postgres 16 / Redis | Console accounts (`users`, argon2id hashes, first account = operator); sessions `agentgate:session:<token>`, 1 h TTL. |
 | `SignerClient` | Unix socket | The gateway asks; the signer decides. |
 | `TargetExecutor` | SSH (russh) | Connects as `agent`, trusts exactly the pinned host key. |
 

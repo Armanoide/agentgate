@@ -14,9 +14,10 @@ const JOURNAL_DDL: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (version
 /// its version. Every statement is `CREATE ... IF NOT EXISTS` — the past
 /// Level rename (data surgery, hash-chained rows) stays a manual, disclosed
 /// operation and is deliberately absent here.
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_base_schema",
-    r#"
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_base_schema",
+        r#"
 CREATE TABLE IF NOT EXISTS decisions (
     id uuid PRIMARY KEY,
     ts timestamptz NOT NULL,
@@ -53,7 +54,19 @@ CREATE TABLE IF NOT EXISTS hosts (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 "#,
-)];
+    ),
+    (
+        "0002_users",
+        r#"
+CREATE TABLE IF NOT EXISTS users (
+    id uuid PRIMARY KEY,
+    username text NOT NULL UNIQUE,
+    password_hash text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+"#,
+    ),
+];
 
 /// The version is the name's leading digits — `0001_base_schema` is 1.
 fn version_of(name: &str) -> Result<i32, CoreError> {
