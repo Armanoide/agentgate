@@ -3,7 +3,7 @@
 //! real Postgres decision row. Gated: runs only with AGENTGATE_CLI_INTEGRATION=1.
 
 use application::decisions::{run_approve, run_deny, ApproveArgs, DenyArgs};
-use db::{build_approval_store, build_grant_store, build_log_store};
+use db::{build_approval_store, build_grant_store, build_log_store, migrate};
 use domain::config::GatewayConfig;
 use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{ApprovalRequest, Level};
@@ -138,6 +138,7 @@ async fn approve_places_grant_and_journals_approved_decision() {
     let redis_addr = format!("dind:{redis_port}");
     let pg_addr = format!("dind:{pg_port}");
     let config = config(&redis_addr, &pg_addr);
+    migrate(&config).await.expect("schema migrates");
 
     let approvals = build_approval_store(&config).expect("approval store");
     let grants = build_grant_store(&config).expect("grant store");
@@ -269,6 +270,7 @@ async fn deny_journals_denied_decision_with_motif_and_closes_request() {
     let redis_addr = format!("dind:{redis_port}");
     let pg_addr = format!("dind:{pg_port}");
     let config = config(&redis_addr, &pg_addr);
+    migrate(&config).await.expect("schema migrates");
 
     let approvals = build_approval_store(&config).expect("approval store");
     let grants = build_grant_store(&config).expect("grant store");
@@ -355,6 +357,7 @@ async fn approve_refuses_without_open_request() {
     let redis_addr = format!("dind:{redis_port}");
     let pg_addr = format!("dind:{pg_port}");
     let config = config(&redis_addr, &pg_addr);
+    migrate(&config).await.expect("schema migrates");
 
     let approvals = build_approval_store(&config).expect("approval store");
     let grants = build_grant_store(&config).expect("grant store");

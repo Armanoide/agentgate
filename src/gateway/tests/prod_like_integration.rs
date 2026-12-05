@@ -325,7 +325,9 @@ host_key = "{host_key}"
     GatewayConfig::from_toml(&toml).expect("sandbox config must parse")
 }
 
-fn real_state(config: GatewayConfig) -> AppState {
+async fn real_state(config: GatewayConfig) -> AppState {
+    // Schema first: the adapters no longer create their own tables.
+    db::migrate(&config).await.expect("schema migrates");
     let keys = parse_registered_keys(&config).expect("keys parse");
     let creds = gateway::build_creds_provider(&config).expect("creds builds");
     let targets = gateway::build_target_executor(&config).expect("targets builds");
@@ -415,7 +417,7 @@ async fn lsafe_passthrough_through_the_real_router() {
         &pair.public,
         &["df"],
     );
-    let state = real_state(config);
+    let state = real_state(config).await;
 
     let body = request_body("df", &target, now_secs());
     let signature = sign(&pair.key, body.as_bytes());
@@ -462,7 +464,7 @@ async fn ldanger_full_cycle_through_the_real_stack() {
         &pair.public,
         &["docker restart"],
     );
-    let state = real_state(config.clone());
+    let state = real_state(config.clone()).await;
 
     let body = request_body("docker restart nginx", &target, now_secs());
     let signature = sign(&pair.key, body.as_bytes());

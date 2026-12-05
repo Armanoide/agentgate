@@ -51,7 +51,7 @@ impl SshTargetExecutor {
     /// Runs once per executor instance; OnceCell serializes concurrent
     /// callers. Config is authoritative: an empty `[[hosts]]` empties the
     /// table, which means SSH nowhere — fail-closed by construction.
-    async fn ensure_schema_and_sync(&self) -> Result<(), CoreError> {
+    async fn sync_hosts(&self) -> Result<(), CoreError> {
         self.synced
             .get_or_try_init(|| async { hosts::seed(&self.addr, self.hosts.clone()).await })
             .await?;
@@ -174,7 +174,7 @@ async fn authenticate_and_exec(
 #[async_trait]
 impl TargetExecutor for SshTargetExecutor {
     async fn execute(&self, command: &Command, creds: &SshCreds) -> Result<ExecOutput, CoreError> {
-        self.ensure_schema_and_sync().await?;
+        self.sync_hosts().await?;
         let pinned = hosts::pinned_host_key(&self.addr, &command.target_host).await?;
         // fail closed: no pinned key for this exact target → never connect
         let pinned = pinned.ok_or_else(|| {

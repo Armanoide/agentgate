@@ -25,6 +25,12 @@ Install the MCP server (`agentgate-mcp`): `curl -sL https://raw.githubuserconten
 
 Start with the [quickstart guide](docs/guide/quickstart.md), and see [`config/gateway.example.toml`](config/gateway.example.toml) and [`config/signer.example.toml`](config/signer.example.toml) for the two configuration files.
 
+## Boot and schema
+
+`agentgate serve` applies pending schema migrations at boot, before the first job tick or request: each migration listed in `src/db/src/migrations.rs` runs in its own transaction and is journalled in `schema_migrations`. Idempotent — a second boot is a no-op; a failed migration aborts the boot (fail-closed, nothing is served). Data surgery on hash-chained rows (the past L1/L2/L3 rename) stays a manual, disclosed operation.
+
+`agentgate --V` (`-V` / `--version`) prints version, commit and build time; `--verbose` adds the resolved config (`serve`) or the gateway URL and agent key (`run` / `approve` / `deny`).
+
 ## Documentation
 
 - [docs/README.md](docs/README.md) — documentation index: architecture, configuration, threat model, FAQ.

@@ -2,6 +2,32 @@
 
 Terse reference for the two binaries built by `cargo build --release`: `agentgate` (gateway daemon, agent client, operator approve/deny) and `agentgate-signer`. Every flag and output line below is taken from the source.
 
+## agentgate --version
+
+Print the build stamp and exit — no config read, no network.
+
+- `agentgate -V` / `agentgate --V` / `agentgate --version`
+
+```sh
+agentgate --version
+```
+
+```text
+agentgate 0.1.0 (commit 0efaa3e, built 2026-12-05T02:06:50+0000)
+```
+
+- Exit `0`. The commit is the short git SHA, the timestamp the build time (UTC); a build without `.git` (tarball, docker context) prints `unknown` for both.
+- `--verbose` before the subcommand adds what that subcommand would actually target (flag/env/file resolved, nothing executed): `config:` for `serve`, `gateway:` and `agent key:` for `run` / `approve` / `deny`. With a subcommand but without `--version` it is accepted and changes nothing; alone it is the usual usage error (exit 2).
+
+```sh
+agentgate --verbose --version serve --config /etc/agentgate/gateway.toml
+```
+
+```text
+agentgate 0.1.0 (commit 0efaa3e, built 2026-12-05T02:06:50+0000)
+config: /etc/agentgate/gateway.toml
+```
+
 ## agentgate serve
 
 Boot the gateway daemon and serve the agent API over TLS (when configured) or plain HTTP.
@@ -14,6 +40,7 @@ AGENTGATE_CONFIG=/etc/agentgate/gateway.toml agentgate serve
 ```
 
 - Config resolution order: `--config` → `$AGENTGATE_CONFIG` → `/etc/agentgate/gateway.toml`. An empty value counts as missing and falls through to the next source.
+- Boot applies pending schema migrations before serving: each migration runs in its own transaction and is journalled in `schema_migrations` (idempotent); a failed migration aborts the boot (exit 1).
 - TLS is optional: `tls_cert` and `tls_key` both set → the agent API serves TLS; both absent → plain HTTP, logged with `gateway serving plain HTTP — trusted LAN only` (trusted LAN only, nothing else). Exactly one set aborts the boot with `tls_cert and tls_key must be set together — half a TLS config is refused` (fail-closed).
 - On success the daemon logs `gateway serving TLS` or `gateway serving plain HTTP — trusted LAN only` with its `listen` address and agent count, then blocks forever.
 - Any boot failure prints `gateway: <error>` on stderr and exits 1.

@@ -5,10 +5,21 @@ use clap::{Parser, Subcommand};
 
 /// Gateway daemon, agent client and approve/deny fallback in one binary.
 #[derive(Parser)]
-#[command(name = "agentgate", version, about)]
+#[command(
+    name = "agentgate",
+    about,
+    disable_version_flag = true,
+    arg_required_else_help = true
+)]
 pub struct Cli {
+    /// Print the version, commit and build time, then exit.
+    #[arg(short = 'V', long = "version", alias = "V")]
+    pub version: bool,
+    /// With --version: also print the resolved config and targets.
+    #[arg(long)]
+    pub verbose: bool,
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
 }
 
 #[derive(Subcommand)]

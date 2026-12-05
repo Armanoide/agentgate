@@ -1,7 +1,8 @@
 //! Postgres adapter for the `LogStore` port: two append-only chained tables.
 //! The hash chain is domain's (`row_hash` + `Canonical`) — this adapter only
 //! serializes appends (advisory lock) so two concurrent writers cannot fork
-//! the chain by reading the same head.
+//! the chain by reading the same head. The tables are allocated at boot by
+//! [`crate::migrations`] — this adapter never runs DDL.
 
 use application::ports::LogStore;
 use async_trait::async_trait;
@@ -14,47 +15,11 @@ use domain::model::{
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
-use tokio::sync::OnceCell;
-use tokio_postgres::{NoTls, Row};
+use tokio_postgres::Row;
 use uuid::Uuid;
-
-/// Idempotent DDL — decisions first, commands references it. `request_ref`
-/// exists but is never written here (the approval console fills it later).
-const DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS decisions (
-    id uuid PRIMARY KEY,
-    ts timestamptz NOT NULL,
-    agent text NOT NULL,
-    target_host text NOT NULL,
-    family text NOT NULL,
-    level text NOT NULL CHECK (level IN ('LSafe','LReview','LDanger')),
-    outcome text NOT NULL CHECK (outcome IN ('approved','denied','auto_grant','expired')),
-    decided_by text NOT NULL,
-    reason text,
-    grant_ttl_seconds int,
-    request_ref text,
-    prev_hash text NOT NULL,
-    hash text NOT NULL
-);
-CREATE TABLE IF NOT EXISTS commands (
-    id uuid PRIMARY KEY,
-    ts timestamptz NOT NULL,
-    agent text NOT NULL,
-    target_host text NOT NULL,
-    level text NOT NULL CHECK (level IN ('LSafe','LReview','LDanger')),
-    family text NOT NULL,
-    command_raw text NOT NULL,
-    status text NOT NULL CHECK (status IN ('executed','denied','pending','out_of_allowlist')),
-    exit_code int,
-    decision_id uuid REFERENCES decisions(id),
-    prev_hash text NOT NULL,
-    hash text NOT NULL
-);
-"#;
 
 pub struct PostgresLogStore {
     addr: String,
-    schema: OnceCell<()>,
 }
 
 impl PostgresLogStore {
@@ -69,48 +34,13 @@ impl PostgresLogStore {
         })?;
         Ok(Self {
             addr: config.postgres_addr.clone(),
-            schema: OnceCell::new(),
         })
     }
 
-    fn url(&self) -> String {
-        format!("postgres://agentgate@{}/agentgate", self.addr)
-    }
-
-    /// One fresh connection per op — reconnect-per-op is deliberate: a
-    /// connection that outlives a Postgres restart would poison every call.
+    /// One fresh connection per op — reconnect-per-op rationale lives in
+    /// [`crate::connect`].
     async fn connect(&self) -> Result<tokio_postgres::Client, CoreError> {
-        let mut config = self
-            .url()
-            .parse::<tokio_postgres::Config>()
-            .map_err(|e| CoreError::Config(format!("postgres addr {}: {e}", self.addr)))?;
-        // Bounded: a black-holed Postgres must not hang the authorization path.
-        config.connect_timeout(std::time::Duration::from_secs(2));
-        let (client, connection) = config
-            .connect(NoTls)
-            .await
-            .map_err(|e| CoreError::LogStore(format!("postgres connect {}: {e}", self.addr)))?;
-        // The client is inert unless its connection task is driven.
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                tracing::warn!("postgres connection closed: {e}");
-            }
-        });
-        Ok(client)
-    }
-
-    /// Runs once per store instance; OnceCell serializes concurrent callers.
-    async fn ensure_schema(&self) -> Result<(), CoreError> {
-        self.schema
-            .get_or_try_init(|| async {
-                let client = self.connect().await?;
-                client
-                    .batch_execute(DDL)
-                    .await
-                    .map_err(|e| CoreError::LogStore(format!("schema: {e}")))
-            })
-            .await?;
-        Ok(())
+        crate::connect(&self.addr).await
     }
 
     /// Serialize appends on a transaction-scoped advisory lock, chain onto
@@ -165,7 +95,6 @@ impl PostgresLogStore {
 #[async_trait]
 impl LogStore for PostgresLogStore {
     async fn append_command(&self, record: &CommandRecord) -> Result<(), CoreError> {
-        self.ensure_schema().await?;
         let id = Uuid::new_v4();
         let ts = DateTime::<Utc>::from(record.ts);
         let decision_id = record
@@ -196,7 +125,6 @@ impl LogStore for PostgresLogStore {
     }
 
     async fn append_decision(&self, record: &DecisionRecord) -> Result<(), CoreError> {
-        self.ensure_schema().await?;
         let id = Uuid::new_v4();
         let ts = DateTime::<Utc>::from(record.ts);
         // The column is an int of seconds — the hash covers the same seconds.
@@ -223,7 +151,6 @@ impl LogStore for PostgresLogStore {
     }
 
     async fn search(&self, filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError> {
-        self.ensure_schema().await?;
         // Bind filter values first: the args slice borrows them.
         let agent = filter.agent.as_deref();
         let host = filter.target_host.as_deref();
@@ -278,7 +205,6 @@ impl LogStore for PostgresLogStore {
     }
 
     async fn chain_commands(&self) -> Result<Vec<ChainEntry<CommandRecord>>, CoreError> {
-        self.ensure_schema().await?;
         let sql = "SELECT id, ts, agent, target_host, level, family, command_raw, status, exit_code, decision_id, prev_hash, hash FROM commands ORDER BY id ASC";
         let rows = self
             .connect()
@@ -292,7 +218,6 @@ impl LogStore for PostgresLogStore {
     }
 
     async fn chain_decisions(&self) -> Result<Vec<ChainEntry<DecisionRecord>>, CoreError> {
-        self.ensure_schema().await?;
         let sql = "SELECT id, ts, agent, target_host, family, level, outcome, decided_by, reason, grant_ttl_seconds, prev_hash, hash FROM decisions ORDER BY id ASC";
         let rows = self
             .connect()

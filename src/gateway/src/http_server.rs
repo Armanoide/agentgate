@@ -26,6 +26,14 @@ pub async fn run(config_path: &str) -> anyhow::Result<std::process::ExitCode> {
     let keys = parse_registered_keys(&config)?;
     let state = wire(&config, keys)?;
 
+    // Schema before any traffic: an unjournalled or half-shaped database
+    // aborts the boot rather than serving writes into it (fail-closed).
+    // The fake-backend harness has no Postgres to migrate — in-memory only.
+    #[cfg(not(feature = "fake-backend"))]
+    db::migrations::migrate(&config)
+        .await
+        .context("migrations")?;
+
     // Background hash-chain verification — read-only, enabled by default (3600s; 0 disables it).
     let _jobs = crate::jobs::spawn(&config, state.logs.clone());
 

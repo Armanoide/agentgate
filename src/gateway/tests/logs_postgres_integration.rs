@@ -4,7 +4,7 @@
 //! machines without docker access.
 
 use chrono::{DateTime, Utc};
-use db::build_log_store;
+use db::{build_log_store, migrate};
 use domain::config::GatewayConfig;
 use domain::error::CoreError;
 use domain::hash_chain::{Chain, ChainEntry, ChainError, GENESIS_HASH};
@@ -195,6 +195,7 @@ async fn postgres_log_store_against_sandbox() {
         name,
     };
     let addr = format!("dind:{port}");
+    migrate(&config(&addr)).await.expect("schema migrates");
     let store = build_log_store(&config(&addr)).expect("postgres log store");
 
     // fixed microsecond-aligned timestamps — deterministic chain order
@@ -475,6 +476,7 @@ async fn concurrent_appends_keep_a_single_valid_chain() {
         name,
     };
     let addr = format!("dind:{port}");
+    migrate(&config(&addr)).await.expect("schema migrates");
     // Shared across the spawned writers — the lock serializes them.
     let store: std::sync::Arc<dyn application::ports::LogStore> =
         std::sync::Arc::from(build_log_store(&config(&addr)).expect("postgres log store"));
@@ -551,6 +553,7 @@ async fn chain_read_through_the_port_matches_the_written_chain() {
         name,
     };
     let addr = format!("dind:{port}");
+    migrate(&config(&addr)).await.expect("schema migrates");
     let store = build_log_store(&config(&addr)).expect("postgres log store");
 
     let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -638,6 +641,7 @@ async fn out_of_order_ts_appends_read_back_in_linkage_order() {
         name,
     };
     let addr = format!("dind:{port}");
+    migrate(&config(&addr)).await.expect("schema migrates");
     let store = build_log_store(&config(&addr)).expect("postgres log store");
 
     let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);

@@ -193,6 +193,7 @@ async fn ssh_target_executor_against_sandbox() {
         &format!("dind:{}", report(&pg_report, "PORT")),
         &[(&target, &host_key), ("dind:19999", &host_key)],
     );
+    db::migrate(&cfg).await.expect("schema migrates");
     let executor = build_target_executor(&cfg).expect("ssh target executor");
 
     // 1. stdout + clean exit

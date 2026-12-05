@@ -12,6 +12,7 @@ fn parse(cmd: &[&str]) -> Commands {
     Cli::try_parse_from(cmd)
         .expect("clap must accept the real grammar")
         .command
+        .expect("a subcommand")
 }
 
 #[test]

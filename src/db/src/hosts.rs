@@ -1,46 +1,16 @@
 //! Host-key pins: seed the `hosts` table and read pinned keys back. Seeding
-//! is once-per-instance (the adapter guards it); the read is per command.
+//! is once-per-instance (the adapter guards it); the read is per command. The
+//! table itself is allocated at boot by [`crate::migrations`].
 
 use domain::config::HostConfig;
 use domain::error::CoreError;
-use std::time::Duration;
-
-const DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS hosts (
-    host text PRIMARY KEY,
-    host_key text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-"#;
-
-/// One fresh connection per op — reconnect-per-op is deliberate: a
-/// connection that outlives a Postgres restart would poison every call.
-async fn connect(postgres_addr: &str) -> Result<tokio_postgres::Client, CoreError> {
-    let url = format!("postgres://agentgate@{postgres_addr}/agentgate");
-    let mut config = url
-        .parse::<tokio_postgres::Config>()
-        .map_err(|e| CoreError::Ssh(format!("postgres addr {postgres_addr}: {e}")))?;
-    // Bounded: a black-holed Postgres must not hang the execution path.
-    config.connect_timeout(Duration::from_secs(2));
-    let (client, connection) = config
-        .connect(tokio_postgres::NoTls)
-        .await
-        .map_err(|e| CoreError::Ssh(format!("postgres connect {postgres_addr}: {e}")))?;
-    // The client is inert unless its connection task is driven.
-    tokio::spawn(async move {
-        if let Err(e) = connection.await {
-            tracing::warn!("postgres connection closed: {e}");
-        }
-    });
-    Ok(client)
-}
 
 pub async fn seed(postgres_addr: &str, hosts: Vec<HostConfig>) -> Result<(), CoreError> {
-    let pg = connect(postgres_addr).await?;
-    pg.batch_execute(DDL)
+    // Ssh variant, not LogStore: these feed the ssh executor path, which
+    // fails closed as Ssh (contract pinned by its tests).
+    let pg = crate::connect(postgres_addr)
         .await
-        .map_err(|e| CoreError::Ssh(format!("hosts schema: {e}")))?;
+        .map_err(|e| CoreError::Ssh(format!("{e}")))?;
     for host in &hosts {
         pg.execute(
             "INSERT INTO hosts (host, host_key) VALUES ($1, $2) \
@@ -60,7 +30,9 @@ pub async fn pinned_host_key(
     postgres_addr: &str,
     target_host: &str,
 ) -> Result<Option<String>, CoreError> {
-    let pg = connect(postgres_addr).await?;
+    let pg = crate::connect(postgres_addr)
+        .await
+        .map_err(|e| CoreError::Ssh(format!("{e}")))?;
     let pinned: Option<String> = pg
         .query_opt(
             "SELECT host_key FROM hosts WHERE host = $1",
