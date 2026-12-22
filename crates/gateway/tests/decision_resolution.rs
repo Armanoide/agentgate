@@ -4,11 +4,11 @@ use axum::http::StatusCode;
 use domain::error::CoreError;
 use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{DecisionOutcome, Grant};
+use fixtures::{keypair, sign_ns};
 use gateway::auth::DECISION_NAMESPACE;
 use harness::decision::{
-    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision,
+    config_for, decision_body, harness_with_clock, open_request, post_decision,
 };
-use harness::sign_ns;
 use memory::MemoryClock;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,13 +17,13 @@ use std::time::Duration;
 async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (status, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(status, StatusCode::OK);
@@ -61,13 +61,13 @@ async fn approve_resolves_scope_places_grant_and_closes_request_and_mapping() {
 async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "deny", "operatorA", Some("out of policy"));
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (status, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(status, StatusCode::OK);
@@ -93,13 +93,13 @@ async fn deny_journals_denied_with_motif_and_closes_request_and_mapping() {
 async fn deny_without_reason_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "deny", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -112,7 +112,7 @@ async fn deny_without_reason_is_refused() {
 async fn approve_refused_when_the_open_request_is_already_gone() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -124,7 +124,7 @@ async fn approve_refused_when_the_open_request_is_already_gone() {
         .expect("delete");
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -136,13 +136,13 @@ async fn approve_refused_when_the_open_request_is_already_gone() {
 async fn empty_decided_by_claim_is_overridden_by_operator_identity() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "granted");
@@ -153,13 +153,13 @@ async fn empty_decided_by_claim_is_overridden_by_operator_identity() {
 async fn body_decided_by_cannot_impersonate_another_operator() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "mallory", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "granted");
@@ -172,14 +172,14 @@ async fn body_decided_by_cannot_impersonate_another_operator() {
 async fn deny_with_blank_reason_is_refused_like_no_reason() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     // reason present but blank — the fail-closed gate holds, same message
     let body = decision_body(&id, "deny", "operatorA", Some(""));
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -220,7 +220,7 @@ async fn store_failure_on_approve_is_refused_with_code_nine_and_places_nothing()
 
     let pair = keypair();
     let mut harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
@@ -228,7 +228,7 @@ async fn store_failure_on_approve_is_refused_with_code_nine_and_places_nothing()
     harness.state.grants = Arc::new(FailingGrantStore);
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");

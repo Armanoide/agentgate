@@ -9,7 +9,7 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 /// A GET that returns status, headers and body without consuming the body —
-/// a live SSE stream would hang `call()`'s to_bytes.
+/// a live SSE stream would hang `send()`'s `to_bytes`.
 async fn call_stream(
     state: &AppState,
     uri: &str,

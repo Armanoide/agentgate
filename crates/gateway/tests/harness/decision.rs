@@ -1,27 +1,20 @@
-use super::{base_toml, current_ts, send, sign_ns};
+use super::{base_toml, current_ts, send};
 use application::ports::GrantStore;
 use axum::http::{Method, StatusCode};
 use domain::config::GatewayConfig;
+use fixtures::{sign_ns, KeyPair};
 use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
 use memory::{
     MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
     MemorySessionStore, MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
 };
-use rand_core::OsRng;
 use serde_json::Value;
-use ssh_key::{Algorithm, PrivateKey};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const OPERATOR_TOKEN: &str = "test-operator-token";
-
-pub(crate) fn keypair() -> (PrivateKey, String) {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("keygen");
-    let public = key.public_key().to_openssh().expect("openssh");
-    (key, public)
-}
 
 pub(crate) fn token_file() -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -161,12 +154,12 @@ pub(crate) fn decision_body(
 }
 
 /// Submit an LDanger command and return the open request's id.
-pub(crate) async fn open_request(harness: &Harness, pair: &(PrivateKey, String)) -> String {
+pub(crate) async fn open_request(harness: &Harness, pair: &KeyPair) -> String {
     let body = format!(
         "{{\"command\":\"docker restart nginx\",\"host\":\"host1\",\"user\":\"agent\",\"ts\":{}}}",
         current_ts()
     );
-    let sig = sign_ns(&pair.0, body.as_bytes(), AUTH_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), AUTH_NAMESPACE);
     let (_, json) = post_json(harness, "/api/command", &body, Some(&sig), None).await;
     assert_eq!(json["statut"], "pending", "{json}");
     json["id"]

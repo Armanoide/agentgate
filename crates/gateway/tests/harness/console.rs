@@ -33,7 +33,7 @@ pub(crate) fn state() -> AppState {
     state_from_config(config)
 }
 
-/// State with two registered agents for the `/agents` inventory tests.
+/// State with two registered agents for the `/agents` console_admin tests.
 pub(crate) fn state_with_agents() -> AppState {
     let config = GatewayConfig::from_toml(&format!(
         r#"{base}[[agents]]

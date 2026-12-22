@@ -21,12 +21,11 @@
 //! - The signer is wired for both tests; only AC2 calls it (LSafe never touches
 //!   the signer by design — the whole point of AC1).
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use super::send;
+use axum::http::{Method, StatusCode};
 use domain::config::GatewayConfig;
 use gateway::api::AppState;
 use gateway::auth::parse_registered_keys;
-use gateway::http_server::router;
 use rand_core::OsRng;
 use ssh_key::{Algorithm, PrivateKey};
 use std::path::{Path, PathBuf};
@@ -37,11 +36,10 @@ use stores::{
     build_approval_store, build_grant_store, build_log_store, build_session_store, build_user_store,
 };
 use tokio_postgres::NoTls;
-use tower::ServiceExt;
 
 mod sandbox;
 
-use sandbox::{fetch_ca_public_key, sandbox_dir, sandbox_host, sandbox_up};
+use sandbox::{fetch_ca_public_key, report, sandbox_dir, sandbox_host, sandbox_up, test_path};
 
 pub(crate) fn request_body(command: &str, host: &str, ts: u64) -> String {
     format!("{{\"command\":\"{command}\",\"host\":\"{host}\",\"user\":\"agent\",\"ts\":{ts}}}")
@@ -282,18 +280,14 @@ pub(crate) async fn post_command(
     body: &str,
     signature: &str,
 ) -> (StatusCode, serde_json::Value) {
-    let request = Request::builder()
-        .method("POST")
-        .uri("/api/command")
-        .header("content-type", "application/json")
-        .header("X-Agent-Signature", signature)
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let response = router(state.clone()).oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let (status, _, bytes) = send(
+        state,
+        Method::POST,
+        "/api/command",
+        Some(body),
+        &[("X-Agent-Signature", signature)],
+    )
+    .await;
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     (status, json)
 }

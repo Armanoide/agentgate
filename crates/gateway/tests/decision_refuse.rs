@@ -3,11 +3,12 @@ use application::ports::ApprovalStore;
 use axum::http::StatusCode;
 use domain::model::{ApprovalRequest, Level};
 use domain::request::REQUEST_TTL;
+use fixtures::{keypair, sign_ns};
 use gateway::auth::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
+use harness::current_ts;
 use harness::decision::{
-    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision, post_json,
+    config_for, decision_body, harness_with_clock, open_request, post_decision, post_json,
 };
-use harness::{current_ts, sign_ns};
 use memory::MemoryClock;
 use std::sync::Arc;
 
@@ -15,11 +16,11 @@ use std::sync::Arc;
 async fn unknown_id_resolves_to_nothing_and_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let body = decision_body("dead-beef", "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
 
     let (status, json) = post_decision(&harness, &body, Some(&sig)).await;
 
@@ -36,13 +37,13 @@ async fn unpinned_host_is_refused_before_any_grant() {
     // host1 allowed but never pinned — /api/command opens the ask with an
     // empty host_key, the decision must refuse at the pin check, fail-closed
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, false),
+        config_for("agent1", &pair.public, false),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -59,24 +60,24 @@ async fn unpinned_host_is_refused_before_any_grant() {
 async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     // wrong namespace — a /api/command or /api/status capture must not decide
     let body = decision_body(&id, "approve", "operatorA", None);
-    let auth_sig = sign_ns(&pair.0, body.as_bytes(), AUTH_NAMESPACE);
+    let auth_sig = sign_ns(&pair.key, body.as_bytes(), AUTH_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&auth_sig)).await;
     assert_eq!(json["statut"], "refused");
     assert_eq!(json["code_retour"], 6);
-    let status_sig = sign_ns(&pair.0, body.as_bytes(), STATUS_NAMESPACE);
+    let status_sig = sign_ns(&pair.key, body.as_bytes(), STATUS_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&status_sig)).await;
     assert_eq!(json["statut"], "refused");
 
     // wrong key — an unregistered signer cannot decide
-    let (other_key, _) = keypair();
-    let other_sig = sign_ns(&other_key, body.as_bytes(), DECISION_NAMESPACE);
+    let other = keypair();
+    let other_sig = sign_ns(&other.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&other_sig)).await;
     assert_eq!(json["statut"], "refused");
 
@@ -85,7 +86,7 @@ async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
         "{{\"id\":\"{id}\",\"decision\":\"approve\",\"decided_by\":\"operatorA\",\"ts\":{}}}",
         current_ts() - 600
     );
-    let stale_sig = sign_ns(&pair.0, stale.as_bytes(), DECISION_NAMESPACE);
+    let stale_sig = sign_ns(&pair.key, stale.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &stale, Some(&stale_sig)).await;
     assert_eq!(json["statut"], "refused");
     assert_eq!(json["raison"], "stale timestamp");
@@ -99,11 +100,11 @@ async fn signature_refusals_wrong_namespace_wrong_key_stale_ts() {
 async fn malformed_body_with_valid_signature_is_refused_six() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let body = r#"{"id":"a7f2-9c3d"}"#; // missing decision/decided_by/ts
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
 
     let (status, json) = post_decision(&harness, body, Some(&sig)).await;
 
@@ -116,13 +117,13 @@ async fn malformed_body_with_valid_signature_is_refused_six() {
 async fn unknown_decision_value_fails_closed() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "maybe", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -136,7 +137,7 @@ async fn unknown_decision_value_fails_closed() {
 async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     harness
@@ -168,7 +169,7 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
         .expect("map lingering id");
 
     let body = decision_body("ffff-0000", "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");
@@ -200,13 +201,13 @@ async fn id_mismatch_when_the_open_request_has_another_id_is_refused() {
 async fn missing_operator_token_header_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_json(&harness, "/api/decision", &body, Some(&sig), None).await;
 
     assert_eq!(json["statut"], "refused");
@@ -220,13 +221,13 @@ async fn missing_operator_token_header_is_refused() {
 async fn wrong_operator_token_is_refused() {
     let pair = keypair();
     let harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_json(
         &harness,
         "/api/decision",
@@ -247,14 +248,14 @@ async fn wrong_operator_token_is_refused() {
 async fn missing_operator_token_file_is_refused_fail_closed() {
     let pair = keypair();
     let mut harness = harness_with_clock(
-        config_for("agent1", &pair.1, true),
+        config_for("agent1", &pair.public, true),
         Arc::new(MemoryClock::default()),
     );
     harness.state.config.operator_token_file = None;
     let id = open_request(&harness, &pair).await;
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "refused");

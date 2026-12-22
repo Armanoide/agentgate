@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Shell;
 use std::time::SystemTime;
 
-fn test_path(script: &str) -> PathBuf {
+pub(super) fn test_path(script: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/{script}"))
 }
 
@@ -21,7 +21,7 @@ pub(super) fn sandbox_dir(prefix: &str) -> PathBuf {
     target.join(format!("{prefix}-sandbox-{}-{nanos}", std::process::id()))
 }
 
-fn report<'a>(report: &'a [(String, String)], key: &str) -> &'a str {
+pub(super) fn report<'a>(report: &'a [(String, String)], key: &str) -> &'a str {
     report
         .iter()
         .find(|(k, _)| k == key)

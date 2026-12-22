@@ -2,10 +2,8 @@
 
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use gateway::api::AppState;
 use gateway::http_server::router;
-use ssh_key::{HashAlg, PrivateKey};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
@@ -15,11 +13,6 @@ pub(crate) mod decision;
 pub(crate) mod logs;
 pub(crate) mod openbao;
 pub(crate) mod prod_like;
-
-pub(crate) fn sign_ns(key: &PrivateKey, body: &[u8], namespace: &str) -> String {
-    let sig = key.sign(namespace, HashAlg::Sha256, body).expect("sign");
-    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
-}
 
 pub(crate) fn current_ts() -> u64 {
     SystemTime::now()

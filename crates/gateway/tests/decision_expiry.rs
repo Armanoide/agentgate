@@ -1,11 +1,11 @@
 mod harness;
 use application::ports::ApprovalStore;
 use domain::model::DecisionOutcome;
+use fixtures::{keypair, sign_ns};
 use gateway::auth::DECISION_NAMESPACE;
 use harness::decision::{
-    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision,
+    config_for, decision_body, harness_with_clock, open_request, post_decision,
 };
-use harness::sign_ns;
 use memory::MemoryClock;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,12 +14,12 @@ use std::time::Duration;
 async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
     let pair = keypair();
     let clock = Arc::new(MemoryClock::default());
-    let harness = harness_with_clock(config_for("agent1", &pair.1, true), clock.clone());
+    let harness = harness_with_clock(config_for("agent1", &pair.public, true), clock.clone());
     let id = open_request(&harness, &pair).await;
     clock.advance(Duration::from_secs(301));
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "expired");
@@ -51,7 +51,7 @@ async fn stale_answer_answers_expired_and_deletes_request_and_mapping() {
 async fn host_key_change_answers_expired_and_journals_invalidation() {
     let pair = keypair();
     let clock = Arc::new(MemoryClock::default());
-    let mut harness = harness_with_clock(config_for("agent1", &pair.1, true), clock);
+    let mut harness = harness_with_clock(config_for("agent1", &pair.public, true), clock);
     let id = open_request(&harness, &pair).await;
 
     harness
@@ -64,7 +64,7 @@ async fn host_key_change_answers_expired_and_journals_invalidation() {
         .host_key = "ssh-ed25519 AAAA_NEW host1".into();
 
     let body = decision_body(&id, "approve", "operatorA", None);
-    let sig = sign_ns(&pair.0, body.as_bytes(), DECISION_NAMESPACE);
+    let sig = sign_ns(&pair.key, body.as_bytes(), DECISION_NAMESPACE);
     let (_, json) = post_decision(&harness, &body, Some(&sig)).await;
 
     assert_eq!(json["statut"], "expired");

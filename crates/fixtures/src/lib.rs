@@ -20,10 +20,13 @@ pub fn keypair() -> KeyPair {
     KeyPair { key, public }
 }
 
+/// Sign a body under an arbitrary namespace.
+pub fn sign_ns(key: &PrivateKey, body: &[u8], namespace: &str) -> String {
+    let sig = key.sign(namespace, HashAlg::Sha256, body).expect("sign");
+    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
+}
+
 /// Sign a body under the auth namespace — the golden-path header form.
 pub fn sign(key: &PrivateKey, body: &[u8]) -> String {
-    let sig = key
-        .sign(AUTH_NAMESPACE, HashAlg::Sha256, body)
-        .expect("sign");
-    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
+    sign_ns(key, body, AUTH_NAMESPACE)
 }
