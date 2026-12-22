@@ -1,16 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "src/domain",
-    "src/application",
-    "src/memory",
-    "src/fixtures",
-    "src/stores",
-    "src/gateway",
-    "src/cli",
-    "src/client",
-    "src/mcp",
-    "src/signer",
+    "crates/domain",
+    "crates/application",
+    "crates/memory",
+    "crates/fixtures",
+    "crates/stores",
+    "crates/gateway",
+    "crates/cli",
+    "crates/client",
+    "crates/mcp",
+    "crates/signer",
 ]
 
 [workspace.package]
@@ -19,11 +19,11 @@ edition = "2021"
 rust-version = "1.89"
 
 [workspace.dependencies]
-domain = { path = "src/domain" }
-application = { path = "src/application" }
-memory = { path = "src/memory" }
-fixtures = { path = "src/fixtures" }
-client = { path = "src/client" }
+domain = { path = "crates/domain" }
+application = { path = "crates/application" }
+memory = { path = "crates/memory" }
+fixtures = { path = "crates/fixtures" }
+client = { path = "crates/client" }
 anyhow = "1"
 argon2 = "0.6"
 async-stream = "0.3"

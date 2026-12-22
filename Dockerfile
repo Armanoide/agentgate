@@ -7,7 +7,7 @@
 FROM rust:1.89-bookworm AS builder
 WORKDIR /workspace
 COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+COPY crates ./crates
 RUN cargo build --release --locked --bin agentgate --bin agentgate-signer
 
 # Web console — SPA built once, served by the gateway binary at runtime.

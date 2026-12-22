@@ -41,7 +41,7 @@ Build the console: `cd web && npm ci && npm run build` → `web/dist`.
 
 ## Boot and schema
 
-`agentgate serve` applies pending schema migrations at boot, before the first job tick or request: each migration listed in `src/stores/src/migrations.rs` runs in its own transaction and is journalled in `schema_migrations`. Idempotent — a second boot is a no-op; a failed migration aborts the boot (fail-closed, nothing is served). Data surgery on hash-chained rows (the past L1/L2/L3 rename) stays a manual, disclosed operation.
+`agentgate serve` applies pending schema migrations at boot, before the first job tick or request: each migration listed in `crates/stores/src/migrations.rs` runs in its own transaction and is journalled in `schema_migrations`. Idempotent — a second boot is a no-op; a failed migration aborts the boot (fail-closed, nothing is served). Data surgery on hash-chained rows (the past L1/L2/L3 rename) stays a manual, disclosed operation.
 
 `agentgate --V` (`-V` / `--version`) prints version, commit and build time; `--verbose` adds the resolved config (`serve`) or the gateway URL and agent key (`run` / `approve` / `deny`).
 

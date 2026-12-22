@@ -26,18 +26,18 @@ AgentGate is an SSH gateway for AI agents with human approval. An agent submits 
 
 | Area | State | Where |
 |---|---|---|
-| Command classification (LSafe/LReview/LDanger, fail-closed) | implemented | `src/domain` |
-| Policy: forbidden patterns, blacklist, agent matrix | implemented | `src/domain` |
-| HTTPS API (`POST /api/command`, `POST /api/status`, `POST /api/decision`) | implemented | `src/gateway` |
-| Throwaway SSH certs via OpenBao (10 min) | implemented | `src/gateway` |
-| SSH execution with pinned host keys | implemented | `src/gateway` |
-| Grant + approval storage (Redis) | implemented | `src/stores` |
-| Hash-chained journal (Postgres 16) | implemented | `src/stores` |
-| Separate signer over Unix socket | implemented | `src/signer` |
-| Agent client with approval wait | implemented | `src/client` |
-| Terminal approve/deny | implemented | `src/cli` |
-| Output and `command_raw` redaction (keys, tokens, bearer headers, password pairs) | implemented | `src/domain` |
-| ntfy alerts on audit tampering | implemented | `src/gateway` |
-| Web console | implemented | `src/gateway` (console) + `web/` |
+| Command classification (LSafe/LReview/LDanger, fail-closed) | implemented | `crates/domain` |
+| Policy: forbidden patterns, blacklist, agent matrix | implemented | `crates/domain` |
+| HTTPS API (`POST /api/command`, `POST /api/status`, `POST /api/decision`) | implemented | `crates/gateway` |
+| Throwaway SSH certs via OpenBao (10 min) | implemented | `crates/gateway` |
+| SSH execution with pinned host keys | implemented | `crates/gateway` |
+| Grant + approval storage (Redis) | implemented | `crates/stores` |
+| Hash-chained journal (Postgres 16) | implemented | `crates/stores` |
+| Separate signer over Unix socket | implemented | `crates/signer` |
+| Agent client with approval wait | implemented | `crates/client` |
+| Terminal approve/deny | implemented | `crates/cli` |
+| Output and `command_raw` redaction (keys, tokens, bearer headers, password pairs) | implemented | `crates/domain` |
+| ntfy alerts on audit tampering | implemented | `crates/gateway` |
+| Web console | implemented | `crates/gateway` (console) + `web/` |
 | Console policies/agents/hosts/blacklist | read-only by design — config file + restart ([Decision 003](decisions.md)) | `gateway.toml` + `web/` |
-| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `src/domain` |
+| Alternative creds providers (local, Bitwarden, Infisical) | parse in config, refuse at boot | `crates/domain` |
