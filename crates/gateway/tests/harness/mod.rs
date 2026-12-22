@@ -13,6 +13,7 @@ pub(crate) mod command;
 pub(crate) mod console;
 pub(crate) mod decision;
 pub(crate) mod logs;
+pub(crate) mod prod_like;
 
 pub(crate) fn sign_ns(key: &PrivateKey, body: &[u8], namespace: &str) -> String {
     let sig = key.sign(namespace, HashAlg::Sha256, body).expect("sign");

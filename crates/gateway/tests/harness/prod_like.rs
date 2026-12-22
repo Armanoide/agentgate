@@ -24,10 +24,6 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use domain::config::GatewayConfig;
-use domain::grant::DEFAULT_GRANT_TTL;
-use domain::hash_chain::GENESIS_HASH;
-use domain::model::{Grant, Level};
-use fixtures::{keypair, sign};
 use gateway::api::AppState;
 use gateway::auth::parse_registered_keys;
 use gateway::http_server::router;
@@ -43,11 +39,11 @@ use stores::{
 use tokio_postgres::NoTls;
 use tower::ServiceExt;
 
-fn request_body(command: &str, host: &str, ts: u64) -> String {
+pub(crate) fn request_body(command: &str, host: &str, ts: u64) -> String {
     format!("{{\"command\":\"{command}\",\"host\":\"{host}\",\"user\":\"agent\",\"ts\":{ts}}}")
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -57,7 +53,7 @@ fn now_secs() -> u64 {
 /// The two tests boot their own stacks; serialize so both stay within the
 /// single port ranges (ssh 18500-18504, pg 18400-18404, redis 18300-18304,
 /// openbao 18200-18204).
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn test_path(script: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/{script}"))
@@ -109,7 +105,7 @@ fn sandbox_up(script: &str, dir: &Path, pubkey: Option<&str>) -> Vec<(String, St
 }
 
 /// Cleans its sandbox on drop, even when a later boot fails.
-struct SandboxGuard {
+pub(crate) struct SandboxGuard {
     script: &'static str,
     dir: PathBuf,
     name: String,
@@ -128,18 +124,18 @@ impl Drop for SandboxGuard {
     }
 }
 
-struct Stack {
-    bao_dir: PathBuf,
-    target: String,
-    host_key: String,
-    bao_addr: String,
-    pg_addr: String,
-    redis_addr: String,
+pub(crate) struct Stack {
+    pub(crate) bao_dir: PathBuf,
+    pub(crate) target: String,
+    pub(crate) host_key: String,
+    pub(crate) bao_addr: String,
+    pub(crate) pg_addr: String,
+    pub(crate) redis_addr: String,
 }
 
 /// Boots the four sandboxes and the signer. Cleanup rides the Drop guards
 /// held by the caller — booting is ordered so a failure leaves nothing behind.
-async fn boot(guards: &mut Vec<SandboxGuard>) -> (Stack, SignerGuard) {
+pub(crate) async fn boot(guards: &mut Vec<SandboxGuard>) -> (Stack, SignerGuard) {
     let bao_dir = sandbox_dir("prod-like-bao");
     let bao_report = sandbox_up("openbao_sandbox.sh", &bao_dir, None);
     let bao_name = report(&bao_report, "NAME").to_string();
@@ -270,7 +266,7 @@ async fn fetch_ca_public_key(dir: &Path, addr: &str, root: &str) -> String {
 
 /// Waits for the socket to appear so the first client round trip never fails
 /// on a not-yet-bound listener. Bounded — a dead signer fails the test.
-async fn wait_for_socket(socket: &Path) {
+pub(crate) async fn wait_for_socket(socket: &Path) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !socket.exists() {
         if std::time::Instant::now() > deadline {
@@ -280,7 +276,7 @@ async fn wait_for_socket(socket: &Path) {
     }
 }
 
-fn config_for(
+pub(crate) fn config_for(
     bao_addr: &str,
     pg_addr: &str,
     redis_addr: &str,
@@ -329,7 +325,7 @@ host_key = "{host_key}"
     GatewayConfig::from_toml(&toml).expect("sandbox config must parse")
 }
 
-async fn real_state(config: GatewayConfig) -> AppState {
+pub(crate) async fn real_state(config: GatewayConfig) -> AppState {
     // Schema first: the adapters no longer create their own tables.
     stores::migrate(&config).await.expect("schema migrates");
     let keys = parse_registered_keys(&config).expect("keys parse");
@@ -358,7 +354,7 @@ async fn real_state(config: GatewayConfig) -> AppState {
     }
 }
 
-async fn post_command(
+pub(crate) async fn post_command(
     state: &AppState,
     body: &str,
     signature: &str,
@@ -379,7 +375,7 @@ async fn post_command(
     (status, json)
 }
 
-async fn raw_query(pg_addr: &str, sql: &str) -> Vec<tokio_postgres::Row> {
+pub(crate) async fn raw_query(pg_addr: &str, sql: &str) -> Vec<tokio_postgres::Row> {
     let (raw, conn) =
         tokio_postgres::connect(&format!("postgres://agentgate@{pg_addr}/agentgate"), NoTls)
             .await
@@ -392,9 +388,9 @@ async fn raw_query(pg_addr: &str, sql: &str) -> Vec<tokio_postgres::Row> {
     raw.query(sql, &[]).await.expect("raw query")
 }
 
-struct SignerGuard {
+pub(crate) struct SignerGuard {
     server: tokio::task::JoinHandle<Result<(), domain::error::CoreError>>,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
 }
 
 impl Drop for SignerGuard {
@@ -402,170 +398,4 @@ impl Drop for SignerGuard {
         self.server.abort();
         let _ = std::fs::remove_file(&self.socket);
     }
-}
-
-#[tokio::test]
-#[ignore = "sandbox test — run with --include-ignored (needs Docker)"]
-async fn lsafe_passthrough_through_the_real_router() {
-    let _serial = SERIAL.lock().await;
-    let mut guards: Vec<SandboxGuard> = Vec::new();
-    let (stack, signer) = boot(&mut guards).await;
-    // the signer is wired but never called on the LSafe path — proving its bind
-    // means the stack is the one the gateway boots, not a test-local fake
-    wait_for_socket(&signer.socket).await;
-
-    let target = stack.target.clone();
-    let pair = keypair();
-    let config = config_for(
-        &stack.bao_addr,
-        &stack.pg_addr,
-        &stack.redis_addr,
-        &signer.socket,
-        &stack,
-        &pair.public,
-        &["df"],
-    );
-    let state = real_state(config).await;
-
-    let body = request_body("df", &target, now_secs());
-    let signature = sign(&pair.key, body.as_bytes());
-    let (status, json) = post_command(&state, &body, &signature).await;
-
-    assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["statut"], "executed", "{json}");
-    assert_eq!(json["code_retour"], 0, "{json}");
-    assert!(
-        json["sortie"]
-            .as_str()
-            .is_some_and(|sortie| !sortie.is_empty()),
-        "sortie must be non-empty: {json}"
-    );
-
-    let rows = raw_query(&stack.pg_addr, "SELECT status, agent FROM commands").await;
-    assert!(
-        rows.iter().any(|row| {
-            row.get::<_, String>(0) == "executed" && row.get::<_, String>(1) == "agent1"
-        }),
-        "an executed row for agent1 must be journaled: {rows:?}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "sandbox test — run with --include-ignored (needs Docker)"]
-async fn ldanger_full_cycle_through_the_real_stack() {
-    let _serial = SERIAL.lock().await;
-    let mut guards: Vec<SandboxGuard> = Vec::new();
-    let (stack, signer) = boot(&mut guards).await;
-    wait_for_socket(&signer.socket).await;
-
-    let target = stack.target.clone();
-    let pair = keypair();
-    let config = config_for(
-        &stack.bao_addr,
-        &stack.pg_addr,
-        &stack.redis_addr,
-        &signer.socket,
-        &stack,
-        &pair.public,
-        &["docker restart"],
-    );
-    let state = real_state(config.clone()).await;
-
-    let body = request_body("docker restart nginx", &target, now_secs());
-    let signature = sign(&pair.key, body.as_bytes());
-
-    // 1. no grant — the gateway pends and the request becomes visible
-    let (status, json) = post_command(&state, &body, &signature).await;
-    assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["statut"], "pending", "{json}");
-    assert_eq!(json["code_retour"], 7, "{json}");
-
-    let approvals = build_approval_store(&config).expect("approval store builds");
-    let (request, expired) = approvals
-        .get("agent1", "docker restart", &target)
-        .await
-        .expect("approval store read")
-        .expect("a pending request must be visible");
-    assert_eq!(request.agent, "agent1");
-    assert_eq!(request.family, "docker restart");
-    assert_eq!(request.target_host, target);
-    assert_eq!(request.level, Level::LDanger);
-    assert_eq!(request.command_raw, "docker restart nginx");
-    assert!(!expired, "the request is fresh");
-
-    // Approve by placing the grant through the gateway's own Redis grant
-    // store — exactly what the CLI's run_approve does (same configured default
-    // TTL). The CLI is not invoked here; the grant is what the gateway re-reads
-    // on resubmission.
-    let grants = build_grant_store(&config).expect("grant store builds");
-    grants
-        .put(
-            &Grant {
-                agent: "agent1".into(),
-                family: "docker restart".into(),
-                target_host: target.clone(),
-            },
-            DEFAULT_GRANT_TTL,
-        )
-        .await
-        .expect("grant put");
-
-    // 3. resubmit — real signer round trip, real OpenBao creds, real SSH target
-    let (status, json) = post_command(&state, &body, &signature).await;
-    assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["statut"], "executed", "{json}");
-    assert!(
-        json["sortie"]
-            .as_str()
-            .is_some_and(|sortie| !sortie.is_empty()),
-        "sortie must be non-empty: {json}"
-    );
-
-    // Postgres: the pending + executed rows. Honest check — the gateway writes
-    // decision_id = NULL on every command row (api.rs append_record hardcodes it),
-    // so an executed row can never carry the auto_grant decision's id — the FK
-    // exists but nothing links it. What is asserted is the honest fact: both rows
-    // land in the journal, and a matching auto_grant decision row does too.
-    // Hash-chain re-verification is covered by logs_postgres_store.rs and
-    // logs_postgres_chain.rs — this only proves linkage shape, not a full re-verify.
-    let rows = raw_query(
-        &stack.pg_addr,
-        "SELECT status, prev_hash, hash FROM commands",
-    )
-    .await;
-    assert!(
-        rows.len() >= 2,
-        "pending + executed rows must be journaled: {rows:?}"
-    );
-    assert!(
-        rows.iter().any(|row| row.get::<_, String>(0) == "pending"),
-        "the pending row must be journaled"
-    );
-    assert!(
-        rows.iter().any(|row| row.get::<_, String>(0) == "executed"),
-        "the executed row must be journaled"
-    );
-    let hashes: Vec<String> = rows.iter().map(|row| row.get::<_, String>(2)).collect();
-    let genesis_count = rows
-        .iter()
-        .filter(|row| row.get::<_, String>(1) == GENESIS_HASH)
-        .count();
-    assert_eq!(genesis_count, 1, "exactly one row chains the genesis");
-    for row in &rows {
-        let prev_hash = row.get::<_, String>(1);
-        let hash = row.get::<_, String>(2);
-        assert!(!hash.is_empty(), "every row carries a non-empty hash");
-        assert!(
-            prev_hash == GENESIS_HASH || hashes.contains(&prev_hash),
-            "prev_hash must link back to a row in the table"
-        );
-    }
-
-    let decisions = raw_query(&stack.pg_addr, "SELECT outcome, agent FROM decisions").await;
-    assert!(
-        decisions.iter().any(|row| {
-            row.get::<_, String>(0) == "auto_grant" && row.get::<_, String>(1) == "agent1"
-        }),
-        "an auto_grant decision row for agent1 must be journaled: {decisions:?}"
-    );
 }
