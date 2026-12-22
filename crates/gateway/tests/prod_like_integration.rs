@@ -10,9 +10,9 @@
 //! Ignored by default; run with `cargo test -- --include-ignored` (needs Docker).
 //!
 //! Not covered here (honesty):
-//! - Full hash-chain re-verification is covered by logs_postgres_integration.rs;
-//!   this file only proves linkage shape (prev_hash links, genesis, non-empty
-//!   hashes), not a full re-verify.
+//! - Full hash-chain re-verification is covered by logs_postgres_store.rs and
+//!   logs_postgres_chain.rs; this file only proves linkage shape (prev_hash links,
+//!   genesis, non-empty hashes), not a full re-verify.
 //! - AC2's executed row carries decision_id=NULL by design (api.rs hardcodes
 //!   it) — both rows + an auto_grant decision row are asserted. Do NOT fabricate
 //!   the linkage.
@@ -526,8 +526,8 @@ async fn ldanger_full_cycle_through_the_real_stack() {
     // so an executed row can never carry the auto_grant decision's id — the FK
     // exists but nothing links it. What is asserted is the honest fact: both rows
     // land in the journal, and a matching auto_grant decision row does too.
-    // Hash-chain re-verification is covered by logs_postgres_integration.rs —
-    // this only proves linkage shape, not a full re-verify.
+    // Hash-chain re-verification is covered by logs_postgres_store.rs and
+    // logs_postgres_chain.rs — this only proves linkage shape, not a full re-verify.
     let rows = raw_query(
         &stack.pg_addr,
         "SELECT status, prev_hash, hash FROM commands",

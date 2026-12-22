@@ -5,9 +5,9 @@ use domain::model::{ApprovalRequest, Level};
 use domain::request::REQUEST_TTL;
 use gateway::auth::{AUTH_NAMESPACE, DECISION_NAMESPACE, STATUS_NAMESPACE};
 use harness::decision::{
-    config_for, current_ts, decision_body, harness_with_clock, keypair, open_request,
-    post_decision, post_json, sign_ns,
+    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision, post_json,
 };
+use harness::{current_ts, sign_ns};
 use memory::MemoryClock;
 use std::sync::Arc;
 

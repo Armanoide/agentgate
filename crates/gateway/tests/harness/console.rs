@@ -1,27 +1,16 @@
+use super::{base_toml, send};
 use application::ports::ApprovalStore;
-use axum::body::Body;
-use axum::http::{header, Method, Request, StatusCode};
+use axum::http::{header, Method, StatusCode};
 use domain::config::GatewayConfig;
 use domain::model::ApprovalRequest;
 use gateway::api::AppState;
-use gateway::http_server::router;
 use memory::{
     MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
     MemorySessionStore, MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
 };
 use std::sync::Arc;
-use tower::ServiceExt;
 
-pub(crate) fn state() -> AppState {
-    let config = GatewayConfig::from_toml(
-        r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-"#,
-    )
-    .expect("config must parse");
+fn state_from_config(config: GatewayConfig) -> AppState {
     AppState {
         config,
         keys: Vec::new(),
@@ -39,6 +28,32 @@ signer_socket = "/run/agentgate/signer.sock"
     }
 }
 
+pub(crate) fn state() -> AppState {
+    let config = GatewayConfig::from_toml(&base_toml("127.0.0.1:5432")).expect("config must parse");
+    state_from_config(config)
+}
+
+/// State with two registered agents for the `/agents` inventory tests.
+pub(crate) fn state_with_agents() -> AppState {
+    let config = GatewayConfig::from_toml(&format!(
+        r#"{base}[[agents]]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_FAKE_KEY_SUFFIXED agent1"
+allowed_hosts = ["host1"]
+allowed_families = ["df"]
+
+[[agents]]
+name = "agent2"
+public_key = "ssh-ed25519 AAAA_FAKE_KEY_SUFFIXED agent2"
+allowed_hosts = ["host1"]
+allowed_families = ["df"]
+"#,
+        base = base_toml("127.0.0.1:5432")
+    ))
+    .expect("config must parse");
+    state_from_config(config)
+}
+
 /// One request through the router; returns status, JSON body and Set-Cookie.
 pub(crate) async fn call(
     state: &AppState,
@@ -47,28 +62,17 @@ pub(crate) async fn call(
     body: Option<&str>,
     cookie: Option<&str>,
 ) -> (StatusCode, serde_json::Value, Option<String>) {
-    let mut builder = Request::builder().method(method).uri(uri);
-    if body.is_some() {
-        builder = builder.header(header::CONTENT_TYPE, "application/json");
-    }
-    if let Some(cookie) = cookie {
-        builder = builder.header(header::COOKIE, cookie);
-    }
-    let request = builder
-        .body(Body::from(body.unwrap_or_default().to_string()))
-        .unwrap();
-    let response = router(state.clone()).oneshot(request).await.unwrap();
-    let status = response.status();
-    let set_cookie = response
-        .headers()
+    let headers: Vec<(&str, &str)> = cookie
+        .map(|cookie| (header::COOKIE.as_str(), cookie))
+        .into_iter()
+        .collect();
+    let (status, response_headers, bytes) = send(state, method, uri, body, &headers).await;
+    let set_cookie = response_headers
         .get_all(header::SET_COOKIE)
         .iter()
         .map(|v| v.to_str().unwrap_or_default().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
     let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     (status, json, Some(set_cookie))
 }
@@ -93,18 +97,13 @@ pub(crate) fn queue_state() -> (
     Arc<MemoryClock>,
     Arc<MemoryLogStore>,
 ) {
-    let config = GatewayConfig::from_toml(
-        r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-
-[[hosts]]
+    let config = GatewayConfig::from_toml(&format!(
+        r#"{base}[[hosts]]
 host = "host1"
 host_key = "ssh-ed25519 AAAA_PINNED host1"
 "#,
-    )
+        base = base_toml("127.0.0.1:5432")
+    ))
     .expect("config must parse");
     let clock = Arc::new(MemoryClock::default());
     let requests = Arc::new(MemoryApprovalStore::with_clock(clock.clone()));

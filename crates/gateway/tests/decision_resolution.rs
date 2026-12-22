@@ -6,8 +6,9 @@ use domain::grant::DEFAULT_GRANT_TTL;
 use domain::model::{DecisionOutcome, Grant};
 use gateway::auth::DECISION_NAMESPACE;
 use harness::decision::{
-    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision, sign_ns,
+    config_for, decision_body, harness_with_clock, keypair, open_request, post_decision,
 };
+use harness::sign_ns;
 use memory::MemoryClock;
 use std::sync::Arc;
 use std::time::Duration;

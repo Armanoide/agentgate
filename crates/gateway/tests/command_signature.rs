@@ -2,8 +2,9 @@ mod harness;
 use axum::http::StatusCode;
 use fixtures::{keypair, sign};
 use harness::command::{
-    config_for, config_with_agents, current_ts, harness, post, request_body, request_body_with_ts,
+    config_for, config_with_agents, harness, post, request_body, request_body_with_ts,
 };
+use harness::current_ts;
 
 #[tokio::test]
 async fn bad_signature_refuses_without_journaling() {

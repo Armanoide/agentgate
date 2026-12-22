@@ -1,3 +1,4 @@
+use super::base_toml;
 use chrono::{DateTime, Utc};
 use domain::config::GatewayConfig;
 use domain::hash_chain::{Chain, ChainEntry, GENESIS_HASH};
@@ -27,7 +28,7 @@ impl Drop for Sandbox {
     }
 }
 
-pub(crate) fn script_path() -> PathBuf {
+fn script_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/postgres_sandbox.sh")
 }
 
@@ -74,14 +75,7 @@ pub(crate) fn sandbox_up(dir: &Path) -> (String, u16) {
 }
 
 pub(crate) fn config(addr: &str) -> GatewayConfig {
-    let toml = format!(
-        r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "{addr}"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-"#
-    );
+    let toml = base_toml(addr);
     GatewayConfig::from_toml(&toml).expect("sandbox config must parse")
 }
 

@@ -2,7 +2,7 @@
 //! migration 0002 lands the `users` table and the adapter honors it, unique
 //! username and concurrent-bootstrap atomicity included. Ignored by default;
 //! run with `cargo test -- --include-ignored` (needs Docker). Same sandbox
-//! pattern as logs_postgres_integration.rs.
+//! pattern as logs_postgres_store.rs.
 
 use domain::config::GatewayConfig;
 use domain::error::CoreError;

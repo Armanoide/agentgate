@@ -1,4 +1,5 @@
 mod harness;
+use application::ports::LogStore;
 use domain::error::CoreError;
 use domain::hash_chain::{Chain, ChainEntry, ChainError};
 use domain::model::{
@@ -8,30 +9,16 @@ use harness::logs::{
     config, level, outcome, rebuild_chain, sandbox_dir, sandbox_host, sandbox_up, ts, Sandbox,
     COMMAND_COLUMNS,
 };
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use stores::{build_log_store, migrate};
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
-#[tokio::test]
-#[ignore = "sandbox test — run with --include-ignored (needs Docker)"]
-async fn postgres_log_store_against_sandbox() {
-    let dir = sandbox_dir();
-    let (name, port) = sandbox_up(&dir);
-    let _sandbox = Sandbox {
-        dir: dir.clone(),
-        name,
-    };
-    let addr = format!("{}:{port}", sandbox_host());
-    migrate(&config(&addr)).await.expect("schema migrates");
-    let store = build_log_store(&config(&addr)).expect("postgres log store");
-
-    // fixed microsecond-aligned timestamps — deterministic chain order
-    let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let at = |s: u64| t0 + Duration::from_secs(s);
-
-    // 1. Three decisions appended through the port, read back RAW and
-    //    verified with core's own Chain — proves the store chains exactly.
+async fn seed_decisions(
+    store: &dyn LogStore,
+    addr: &str,
+    at: &impl Fn(u64) -> SystemTime,
+) -> (tokio_postgres::Client, Vec<Uuid>) {
     let decisions = [
         DecisionRecord {
             ts: at(0),
@@ -125,9 +112,15 @@ async fn postgres_log_store_against_sandbox() {
         .iter()
         .map(|r| r.get(0))
         .collect();
+    (raw, ids)
+}
 
-    // 2. Commands: two FK-linked to the decisions above, one LSafe auto
-    //    (decision_id NULL). Chain verified from raw rows via core.
+async fn append_and_verify_commands(
+    store: &dyn LogStore,
+    raw: &tokio_postgres::Client,
+    ids: &[Uuid],
+    at: &impl Fn(u64) -> SystemTime,
+) -> Vec<tokio_postgres::Row> {
     let commands = [
         CommandRecord {
             ts: at(6),
@@ -181,10 +174,11 @@ async fn postgres_log_store_against_sandbox() {
         Some(ids[0].to_string())
     );
     assert_eq!(cmd_chain.entries[2].record.decision_id, None);
+    cmd_rows
+}
 
-    // 3. Corruption: a raw UPDATE of one row's content must break core's
-    //    verify at that exact position. The sandbox is throwaway — the chain
-    //    stays broken from here on, by design.
+async fn tamper_breaks_chain(raw: &tokio_postgres::Client, cmd_rows: &[tokio_postgres::Row]) {
+    // Throwaway sandbox — the chain stays broken from here on, by design.
     let tampered_id: Uuid = cmd_rows[1].get(0);
     let affected = raw
         .execute(
@@ -202,8 +196,9 @@ async fn postgres_log_store_against_sandbox() {
         .verify()
         .expect_err("tampered row must break the chain");
     assert_eq!(err, ChainError::ModifiedRow { position: 1 }, "{err}");
+}
 
-    // 4. FK proof: a well-formed uuid with no decision behind it must be refused.
+async fn foreign_key_is_enforced(store: &dyn LogStore, at: &impl Fn(u64) -> SystemTime) {
     let ghost = Uuid::new_v4();
     let err = store
         .append_command(&CommandRecord {
@@ -220,8 +215,9 @@ async fn postgres_log_store_against_sandbox() {
         .await
         .expect_err("FK violation must surface as an error");
     assert!(matches!(err, CoreError::LogStore(_)), "{err}");
+}
 
-    // 5. Search filters on the appended rows: agent, level, substring, time bounds.
+async fn search_filters(store: &dyn LogStore, ids: &[Uuid], at: &impl Fn(u64) -> SystemTime) {
     let by_agent = store
         .search(&LogFilter {
             agent: Some("a1".into()),
@@ -287,4 +283,28 @@ async fn postgres_log_store_against_sandbox() {
         .await
         .expect("search covering all rows");
     assert_eq!(all_before.len(), 3, "to past the last row → all rows");
+}
+
+#[tokio::test]
+#[ignore = "sandbox test — run with --include-ignored (needs Docker)"]
+async fn postgres_log_store_against_sandbox() {
+    let dir = sandbox_dir();
+    let (name, port) = sandbox_up(&dir);
+    let _sandbox = Sandbox {
+        dir: dir.clone(),
+        name,
+    };
+    let addr = format!("{}:{port}", sandbox_host());
+    migrate(&config(&addr)).await.expect("schema migrates");
+    let store = build_log_store(&config(&addr)).expect("postgres log store");
+
+    // fixed microsecond-aligned timestamps — deterministic chain order
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let at = |s: u64| t0 + Duration::from_secs(s);
+
+    let (raw, ids) = seed_decisions(store.as_ref(), &addr, &at).await;
+    let cmd_rows = append_and_verify_commands(store.as_ref(), &raw, &ids, &at).await;
+    tamper_breaks_chain(&raw, &cmd_rows).await;
+    foreign_key_is_enforced(store.as_ref(), &at).await;
+    search_filters(store.as_ref(), &ids, &at).await;
 }

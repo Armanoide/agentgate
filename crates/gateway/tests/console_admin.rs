@@ -1,54 +1,7 @@
 mod harness;
 use axum::http::{Method, StatusCode};
-use domain::config::GatewayConfig;
 use domain::model::Grant;
-use gateway::api::AppState;
-use harness::console::{call, login_cookie, queue_state, state};
-use memory::{
-    MemoryApprovalStore, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore, MemorySessionStore,
-    MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
-};
-use std::sync::Arc;
-
-/// State with two registered agents for the `/agents` inventory tests.
-fn state_with_agents() -> AppState {
-    let config = GatewayConfig::from_toml(
-        r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-
-[[agents]]
-name = "agent1"
-public_key = "ssh-ed25519 AAAA_FAKE_KEY_SUFFIXED agent1"
-allowed_hosts = ["host1"]
-allowed_families = ["df"]
-
-[[agents]]
-name = "agent2"
-public_key = "ssh-ed25519 AAAA_FAKE_KEY_SUFFIXED agent2"
-allowed_hosts = ["host1"]
-allowed_families = ["df"]
-"#,
-    )
-    .expect("config must parse");
-    AppState {
-        config,
-        keys: Vec::new(),
-        creds: Arc::new(MemoryCredsProvider),
-        targets: Arc::new(MemoryTargetExecutor),
-        logs: Arc::new(MemoryLogStore::default()),
-        grants: Arc::new(MemoryGrantStore::default()),
-        requests: Arc::new(MemoryApprovalStore::default()),
-        signer: Arc::new(MemorySignerClient),
-        users: Arc::new(MemoryUserStore::default()),
-        sessions: Arc::new(MemorySessionStore::default()),
-        queue_tx: tokio::sync::broadcast::channel(16).0,
-        login_limiter: Arc::new(Default::default()),
-        chain_cache: Arc::new(Default::default()),
-    }
-}
+use harness::console::{call, login_cookie, queue_state, state, state_with_agents};
 
 #[tokio::test]
 async fn agents_list_is_honest() {

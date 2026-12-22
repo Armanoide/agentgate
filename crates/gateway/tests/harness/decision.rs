@@ -1,22 +1,19 @@
+use super::{base_toml, current_ts, send, sign_ns};
 use application::ports::GrantStore;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use axum::http::{Method, StatusCode};
 use domain::config::GatewayConfig;
 use gateway::api::AppState;
 use gateway::auth::{parse_registered_keys, AUTH_NAMESPACE};
-use gateway::http_server::router;
 use memory::{
     MemoryApprovalStore, MemoryClock, MemoryCredsProvider, MemoryGrantStore, MemoryLogStore,
     MemorySessionStore, MemorySignerClient, MemoryTargetExecutor, MemoryUserStore,
 };
 use rand_core::OsRng;
 use serde_json::Value;
-use ssh_key::{Algorithm, HashAlg, PrivateKey};
+use ssh_key::{Algorithm, PrivateKey};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tower::ServiceExt;
 
 const OPERATOR_TOKEN: &str = "test-operator-token";
 
@@ -24,11 +21,6 @@ pub(crate) fn keypair() -> (PrivateKey, String) {
     let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("keygen");
     let public = key.public_key().to_openssh().expect("openssh");
     (key, public)
-}
-
-pub(crate) fn sign_ns(key: &PrivateKey, body: &[u8], namespace: &str) -> String {
-    let sig = key.sign(namespace, HashAlg::Sha256, body).expect("sign");
-    BASE64.encode(sig.to_pem(ssh_key::LineEnding::LF).expect("pem"))
 }
 
 pub(crate) fn token_file() -> PathBuf {
@@ -58,12 +50,7 @@ host_key = "ssh-ed25519 AAAA_PINNED host1"
     };
     let token_path = token_file();
     let toml = format!(
-        r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "127.0.0.1:5432"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-operator_name = "operatorA"
+        r#"{base}operator_name = "operatorA"
 operator_token_file = "{token}"
 
 [[agents]]
@@ -72,6 +59,7 @@ public_key = "{public}"
 allowed_hosts = ["host1"]
 allowed_families = ["docker restart"]
 {hosts}"#,
+        base = base_toml("127.0.0.1:5432"),
         token = token_path.display()
     );
     GatewayConfig::from_toml(&toml).expect("config must parse")
@@ -82,7 +70,7 @@ pub(crate) struct Harness {
     pub(crate) logs: Arc<MemoryLogStore>,
     pub(crate) grants: Arc<dyn GrantStore>,
     pub(crate) requests: Arc<MemoryApprovalStore>,
-    pub(crate) token_path: PathBuf,
+    token_path: PathBuf,
 }
 
 impl Drop for Harness {
@@ -131,27 +119,15 @@ pub(crate) async fn post_json(
     signature: Option<&str>,
     operator_token: Option<&str>,
 ) -> (StatusCode, Value) {
-    let mut builder = Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header("content-type", "application/json");
+    let mut headers: Vec<(&str, &str)> = Vec::new();
     if let Some(sig) = signature {
-        builder = builder.header("X-Agent-Signature", sig);
+        headers.push(("X-Agent-Signature", sig));
     }
     if let Some(token) = operator_token {
-        builder = builder.header("X-Operator-Token", token);
+        headers.push(("X-Operator-Token", token));
     }
-    let request = builder.body(Body::from(body.to_string())).unwrap();
-    let response = router(harness.state.clone())
-        .oneshot(request)
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let json: Value = serde_json::from_slice(&bytes).unwrap();
-    (status, json)
+    let (status, _, bytes) = send(&harness.state, Method::POST, uri, Some(body), &headers).await;
+    (status, serde_json::from_slice(&bytes).unwrap())
 }
 
 pub(crate) fn post_decision<'a>(
@@ -166,13 +142,6 @@ pub(crate) fn post_decision<'a>(
         signature,
         Some(OPERATOR_TOKEN),
     )
-}
-
-pub(crate) fn current_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
 }
 
 pub(crate) fn decision_body(
