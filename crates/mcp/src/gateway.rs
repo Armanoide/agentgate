@@ -27,7 +27,7 @@ impl Gateway {
     }
 
     /// POST `/api/command` once and return the envelope — no wait, no printing.
-    pub async fn post_command(
+    pub(crate) async fn post_command(
         &self,
         args: &RunToolParams,
     ) -> Result<client::CommandResponse, McpError> {
@@ -46,7 +46,7 @@ impl Gateway {
 
     /// POST `/api/decision` once — the operator's round-2 answer, gateway-side
     /// resolved. No store access here, ever.
-    pub async fn post_decision(
+    pub(crate) async fn post_decision(
         &self,
         body: &client::DecisionRequest,
     ) -> Result<client::DecisionResponse, McpError> {

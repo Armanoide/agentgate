@@ -32,7 +32,7 @@ pub(super) fn command_chain_from_row(row: &Row) -> Result<ChainEntry<CommandReco
     })
 }
 
-pub(super) fn decision_from_row(row: &Row) -> Result<DecisionRecord, CoreError> {
+fn decision_from_row(row: &Row) -> Result<DecisionRecord, CoreError> {
     Ok(DecisionRecord {
         ts: SystemTime::from(row.get::<_, DateTime<Utc>>(1)),
         agent: row.get(2),

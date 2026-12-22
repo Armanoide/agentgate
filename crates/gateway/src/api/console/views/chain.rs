@@ -38,7 +38,7 @@ const CHAIN_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// `GET /api/console/chain-status` — replay both hash chains, read-only.
 /// A partial read failure stays 200: the per-chain status is the honest answer.
-pub(crate) async fn chain_status(State(state): State<AppState>) -> Response {
+pub(in super::super) async fn chain_status(State(state): State<AppState>) -> Response {
     let (generation, cached) = state.chain_cache.get(CHAIN_CACHE_TTL);
     if let Some(value) = cached {
         return Json(value).into_response();

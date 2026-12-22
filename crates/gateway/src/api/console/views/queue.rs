@@ -35,7 +35,7 @@ fn queue_json(requests: Vec<(ApprovalRequest, u64)>) -> Value {
 }
 
 /// `GET /api/console/queue` — every live approval request for the operator view.
-pub(crate) async fn list_queue(State(state): State<AppState>) -> Response {
+pub(in super::super) async fn list_queue(State(state): State<AppState>) -> Response {
     match state.requests.list().await {
         Ok(requests) => Json(queue_json(requests)).into_response(),
         Err(e) => store_error("queue", e),
@@ -43,7 +43,7 @@ pub(crate) async fn list_queue(State(state): State<AppState>) -> Response {
 }
 
 /// `GET /api/console/grants` — every live grant for the operator view.
-pub(crate) async fn list_grants(State(state): State<AppState>) -> Response {
+pub(in super::super) async fn list_grants(State(state): State<AppState>) -> Response {
     match state.grants.list().await {
         Ok(grants) => {
             let rows: Vec<_> = grants
@@ -65,7 +65,7 @@ pub(crate) async fn list_grants(State(state): State<AppState>) -> Response {
 
 /// `POST /api/console/grants/revoke` — delete a grant of exact scope; an
 /// unknown scope is an honest 404, the console refreshes either way.
-pub(crate) async fn revoke_grant(
+pub(in super::super) async fn revoke_grant(
     State(state): State<AppState>,
     Json(body): Json<RevokeGrantRequest>,
 ) -> Response {
@@ -89,7 +89,10 @@ pub(crate) async fn revoke_grant(
 /// one frame per queue bump or keep-alive tick. The session is revalidated
 /// every cycle, so a logout or expiry ends the stream; store failures skip a
 /// frame rather than kill it.
-pub(crate) async fn events(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(in super::super) async fn events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let mut rx = state.queue_tx.subscribe();
     let stream = async_stream::stream! {
         // first tick fires immediately → snapshot on connect

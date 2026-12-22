@@ -29,7 +29,7 @@ async fn probe(
 }
 
 /// `GET /api/console/health` — honest uptime/version/queue-depth and dependency probe.
-pub(crate) async fn health(State(state): State<AppState>) -> Response {
+pub(in super::super) async fn health(State(state): State<AppState>) -> Response {
     let uptime_sec = STARTED.get_or_init(Instant::now).elapsed().as_secs();
     let (queue, postgres, valkey, signer, openbao) = tokio::join!(
         state.requests.list(),
@@ -60,7 +60,7 @@ pub(crate) async fn health(State(state): State<AppState>) -> Response {
 }
 
 /// `GET /api/console/agents` — registered agents from config: public keys and scopes only.
-pub(crate) async fn list_agents(State(state): State<AppState>) -> Response {
+pub(in super::super) async fn list_agents(State(state): State<AppState>) -> Response {
     let rows: Vec<_> = state
         .config
         .agents

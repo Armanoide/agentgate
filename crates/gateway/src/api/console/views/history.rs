@@ -82,7 +82,7 @@ fn history_row_json(row: &HistoryRow) -> Value {
 
 /// `GET /api/console/history?limit=&offset=&agent=&host=&level=&pattern=&from=&to=`
 /// — one page of the merged journal timeline (commands + decisions), newest first.
-pub(crate) async fn history(
+pub(in super::super) async fn history(
     State(state): State<AppState>,
     Query(params): Query<HistoryParams>,
 ) -> Response {

@@ -17,7 +17,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // .git lives at the workspace root, not in this package; a build without
     // git (tarball, docker context) keeps the stamp "unknown". Paths are
-    // package-relative (src/cli), and a worktree reports its own git dir.
+    // package-relative (crates/cli), and a worktree reports its own git dir.
     let git_dir = stamp("git", &["rev-parse", "--git-dir"]);
     if git_dir != "unknown" {
         println!("cargo:rerun-if-changed={git_dir}/HEAD");

@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `POST /api/console/classify` — dry-run of the pure domain classifier for the
 /// Policies tab: read-only, no store touched, the session is the only guard.
-pub(crate) async fn classify_command(Json(body): Json<ClassifyRequest>) -> Response {
+pub(in super::super) async fn classify_command(Json(body): Json<ClassifyRequest>) -> Response {
     let classification = classify(&body.command);
     Json(json!({
         "level": classification.level,
@@ -25,7 +25,7 @@ pub(crate) async fn classify_command(Json(body): Json<ClassifyRequest>) -> Respo
 /// `POST /api/console/decide` — the console's approve/deny, running through the
 /// same guarded `decision::execute` as `/api/decision`. Legit outcomes are
 /// all HTTP 200; the `statut` carries the verdict.
-pub(crate) async fn decide(
+pub(in super::super) async fn decide(
     State(state): State<AppState>,
     Extension(operator): Extension<Operator>,
     Json(input): Json<DecideBody>,
