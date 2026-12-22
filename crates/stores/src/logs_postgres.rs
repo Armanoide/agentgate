@@ -10,14 +10,19 @@ use chrono::{DateTime, Utc};
 use domain::config::{parse_host_port, GatewayConfig};
 use domain::error::CoreError;
 use domain::hash_chain::{row_hash, Canonical, ChainEntry, GENESIS_HASH};
-use domain::model::{
-    CommandRecord, CommandStatus, DecisionOutcome, DecisionRecord, HistoryPage, HistoryRow, Level,
-    LogFilter,
-};
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, SystemTime};
-use tokio_postgres::Row;
+use domain::model::{CommandRecord, DecisionRecord, HistoryPage, HistoryRow, LogFilter};
 use uuid::Uuid;
+
+mod query;
+mod row_mapping;
+#[cfg(test)]
+mod tests;
+
+use query::{order_by_linkage, push_filter_clause};
+use row_mapping::{
+    command_chain_from_row, command_from_row, decision_chain_from_row, history_row_from_row,
+    level_name, outcome_name, status_name,
+};
 
 pub struct PostgresLogStore {
     addr: String,
@@ -347,240 +352,7 @@ impl LogStore for PostgresLogStore {
     }
 }
 
-/// Bind `value` when present and push its `$n` clause (template `{}` = placeholder)
-/// to every target clause list — shared by `search` and `history_page`.
-fn push_filter_clause<'a, T: tokio_postgres::types::ToSql + Sync>(
-    args: &mut Vec<&'a (dyn tokio_postgres::types::ToSql + Sync)>,
-    targets: &mut [&mut Vec<String>],
-    value: Option<&'a T>,
-    template: &str,
-) {
-    if let Some(v) = value {
-        args.push(v);
-        let clause = template.replace("{}", &args.len().to_string());
-        for clauses in targets {
-            clauses.push(clause.clone());
-        }
-    }
-}
-
-/// Order chained rows by linkage — the tip (row no other row points to), walk
-/// prev_hash back to genesis, then reverse to genesis-first. A broken chain
-/// stops the walk at the missing link; rows the walk never reaches (forked or
-/// disconnected) are appended in id order so `Chain::verify` reports them.
-/// Never panics, never hangs.
-fn order_by_linkage<T: Clone>(entries: Vec<ChainEntry<T>>) -> Vec<ChainEntry<T>> {
-    if entries.is_empty() {
-        return entries;
-    }
-    let by_hash: HashMap<&str, usize> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.hash.as_str(), i))
-        .collect();
-    let referenced: HashSet<&str> = entries.iter().map(|e| e.prev_hash.as_str()).collect();
-    let Some(tip) = entries
-        .iter()
-        .position(|e| !referenced.contains(e.hash.as_str()))
-    else {
-        // every row is referenced (a cycle): keep the id order and let
-        // verify() report the broken chain.
-        return entries;
-    };
-    let mut walk = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut current = entries[tip].hash.as_str();
-    loop {
-        if !seen.insert(current) {
-            break;
-        }
-        let Some(&i) = by_hash.get(current) else {
-            break;
-        };
-        walk.push(i);
-        if entries[i].prev_hash == GENESIS_HASH {
-            break;
-        }
-        current = entries[i].prev_hash.as_str();
-    }
-    let reachable: HashSet<usize> = walk.iter().copied().collect();
-    let mut out: Vec<ChainEntry<T>> = walk.iter().rev().map(|&i| entries[i].clone()).collect();
-    for (i, entry) in entries.into_iter().enumerate() {
-        if !reachable.contains(&i) {
-            out.push(entry);
-        }
-    }
-    out
-}
-
-fn command_from_row(row: &Row) -> Result<CommandRecord, CoreError> {
-    Ok(CommandRecord {
-        ts: SystemTime::from(row.get::<_, DateTime<Utc>>(1)),
-        agent: row.get(2),
-        target_host: row.get(3),
-        level: parse_level(row.get(4))?,
-        family: row.get(5),
-        command_raw: row.get(6),
-        status: parse_status(row.get(7))?,
-        exit_code: row.get(8),
-        decision_id: row.get::<_, Option<Uuid>>(9).map(|id| id.to_string()),
-    })
-}
-
-// Column name mapping mirrors domain's hash_chain — the text+CHECK columns
-// store these exact strings; CHECK keeps the DB honest on the way in.
-fn command_chain_from_row(row: &Row) -> Result<ChainEntry<CommandRecord>, CoreError> {
-    Ok(ChainEntry {
-        record: command_from_row(row)?,
-        prev_hash: row.get(10),
-        hash: row.get(11),
-    })
-}
-
-fn decision_from_row(row: &Row) -> Result<DecisionRecord, CoreError> {
-    Ok(DecisionRecord {
-        ts: SystemTime::from(row.get::<_, DateTime<Utc>>(1)),
-        agent: row.get(2),
-        target_host: row.get(3),
-        family: row.get(4),
-        level: parse_level(row.get(5))?,
-        outcome: parse_outcome(row.get(6))?,
-        decided_by: row.get(7),
-        reason: row.get(8),
-        // clamp negatives to zero — a negative i32 would wrap u64 otherwise
-        grant_ttl: row
-            .get::<_, Option<i32>>(9)
-            .map(|secs| Duration::from_secs(secs.max(0) as u64)),
-    })
-}
-
-fn decision_chain_from_row(row: &Row) -> Result<ChainEntry<DecisionRecord>, CoreError> {
-    Ok(ChainEntry {
-        record: decision_from_row(row)?,
-        prev_hash: row.get(10),
-        hash: row.get(11),
-    })
-}
-
-fn history_row_from_row(row: &Row) -> Result<HistoryRow, CoreError> {
-    let ts: DateTime<Utc> = row.get("ts");
-    let level = parse_level(row.get("level"))?;
-    match row.get::<_, String>("kind").as_str() {
-        "command" => Ok(HistoryRow::Command(CommandRecord {
-            ts: SystemTime::from(ts),
-            agent: row.get("agent"),
-            target_host: row.get("target_host"),
-            level,
-            family: row.get("family"),
-            command_raw: row.get("command_raw"),
-            status: parse_status(row.get("status"))?,
-            exit_code: row.get("exit_code"),
-            decision_id: row
-                .get::<_, Option<Uuid>>("decision_id")
-                .map(|id| id.to_string()),
-        })),
-        "decision" => Ok(HistoryRow::Decision(DecisionRecord {
-            ts: SystemTime::from(ts),
-            agent: row.get("agent"),
-            target_host: row.get("target_host"),
-            family: row.get("family"),
-            level,
-            outcome: parse_outcome(row.get("outcome"))?,
-            decided_by: row.get("decided_by"),
-            reason: row.get("reason"),
-            grant_ttl: row
-                .get::<_, Option<i32>>("grant_ttl_seconds")
-                .map(|secs| Duration::from_secs(secs.max(0) as u64)),
-        })),
-        other => Err(CoreError::LogStore(format!(
-            "unknown history kind: {other}"
-        ))),
-    }
-}
-
-fn level_name(level: Level) -> &'static str {
-    match level {
-        Level::LSafe => "LSafe",
-        Level::LReview => "LReview",
-        Level::LDanger => "LDanger",
-    }
-}
-
-fn status_name(status: CommandStatus) -> &'static str {
-    match status {
-        CommandStatus::Executed => "executed",
-        CommandStatus::Denied => "denied",
-        CommandStatus::Pending => "pending",
-        CommandStatus::OutOfAllowlist => "out_of_allowlist",
-    }
-}
-
-fn outcome_name(outcome: DecisionOutcome) -> &'static str {
-    match outcome {
-        DecisionOutcome::Approved => "approved",
-        DecisionOutcome::Denied => "denied",
-        DecisionOutcome::AutoGrant => "auto_grant",
-        DecisionOutcome::Expired => "expired",
-    }
-}
-
-fn parse_outcome(text: &str) -> Result<DecisionOutcome, CoreError> {
-    match text {
-        "approved" => Ok(DecisionOutcome::Approved),
-        "denied" => Ok(DecisionOutcome::Denied),
-        "auto_grant" => Ok(DecisionOutcome::AutoGrant),
-        "expired" => Ok(DecisionOutcome::Expired),
-        other => Err(CoreError::LogStore(format!("unknown outcome: {other}"))),
-    }
-}
-
-fn parse_level(text: &str) -> Result<Level, CoreError> {
-    match text {
-        "LSafe" => Ok(Level::LSafe),
-        "LReview" => Ok(Level::LReview),
-        "LDanger" => Ok(Level::LDanger),
-        other => Err(CoreError::LogStore(format!("unknown level: {other}"))),
-    }
-}
-
-fn parse_status(text: &str) -> Result<CommandStatus, CoreError> {
-    match text {
-        "executed" => Ok(CommandStatus::Executed),
-        "denied" => Ok(CommandStatus::Denied),
-        "pending" => Ok(CommandStatus::Pending),
-        "out_of_allowlist" => Ok(CommandStatus::OutOfAllowlist),
-        other => Err(CoreError::LogStore(format!("unknown status: {other}"))),
-    }
-}
-
 /// Factory mirroring `build_grant_store`, wired by the gateway composition root.
 pub fn build_log_store(config: &GatewayConfig) -> Result<Box<dyn LogStore>, CoreError> {
     Ok(Box::new(PostgresLogStore::from_config(config)?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn toml_with_pg(addr: &str) -> GatewayConfig {
-        GatewayConfig::from_toml(&format!(
-            r#"listen = "127.0.0.1:8443"
-bao_addr = "https://127.0.0.1:8200"
-postgres_addr = "{addr}"
-redis_addr = "127.0.0.1:6379"
-signer_socket = "/run/agentgate/signer.sock"
-"#
-        ))
-        .expect("config must parse")
-    }
-
-    #[tokio::test]
-    async fn unreachable_postgres_fails_as_log_store_error() {
-        let store = build_log_store(&toml_with_pg("127.0.0.1:1")).expect("store");
-        let err = store
-            .search(&LogFilter::default())
-            .await
-            .expect_err("unreachable postgres must fail");
-        assert!(matches!(err, CoreError::LogStore(_)), "{err}");
-    }
 }
