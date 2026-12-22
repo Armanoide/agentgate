@@ -1,0 +1,1246 @@
+/* mockup tokens — light (app default theme is dark, see :root.dark + preferences.ts) */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f3ef;
+  --surface: #ffffff;
+  --surface-2: #f9f8f5;
+  --surface-hover: #eeece6;
+  --border: #dedbd3;
+  --text: #141311;
+  --muted: #686258;
+  --ok: #16a34a;
+  --warn: #ca8a04;
+  --danger: #dc2626;
+  --accent: #141311;
+  --on-accent: #f9f8f5;
+  --bar-track: #e4e1d9;
+  --radius: 4px;
+  --fs-base: 13px;
+  --fs-lg: 18px;
+  --fs-xl: 20px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: "IBM Plex Sans Variable", "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --safe: #166534; /* light AA text green — var(--ok) is decoration-only on white */
+  --error: #991b1b; /* light AA text red — var(--danger) is decoration-only on white */
+}
+
+/* dark is the house default (OLED) — pref default lives in preferences.ts */
+:root.dark {
+  color-scheme: dark;
+  --bg: #0d0c0b;
+  --surface: #151413;
+  --surface-2: #1d1b19;
+  --surface-hover: #26231f;
+  --border: #302d28;
+  --text: #f4f1ea;
+  --muted: #9c9588;
+  --ok: #22c55e;
+  --warn: #eab308;
+  --danger: #ef4444;
+  --accent: #f4f1ea;
+  --on-accent: #141311;
+  --bar-track: #2a2722;
+  --safe: #4ade80;
+  --error: #f87171; /* dark AA text red on tinted surfaces */
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--fs-base);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  min-height: 100dvh;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+/* auth + loading screens: centered box */
+main {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+/* shell: staging strip + sticky tab header over a centered container */
+.shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100dvh;
+}
+
+/* honest build marker — rendered only when BUILD_ENV was set at build time */
+.staging-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 4px 18px;
+  background: #18150c;
+  color: #facc15;
+  border-bottom: 1px solid #332a12;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 50px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.shell-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    animation: none;
+    transition: none;
+  }
+
+  .switch-track,
+  .switch-track::after {
+    transition: none;
+  }
+}
+
+.shell-brand-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+/* current section: surface + hairline ring, never color alone (WCAG 1.4.1) */
+.tab.active {
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.count-pill {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--error);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+}
+
+.icon-btn[aria-pressed="true"] {
+  background: var(--surface-hover);
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.shell-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.shell-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.shell-main {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  /* undo the centered-main rule — the shell lays itself out */
+  min-height: 0;
+  display: block;
+  padding: 0;
+}
+
+.container {
+  width: 100%;
+  max-width: 1240px;
+  margin: 22px auto;
+  padding: 0 20px;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.panel-sub {
+  flex-shrink: 0;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* long status text wraps on narrow viewports instead of clipping */
+.panel-head .panel-sub {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* lowercase mono metadata text */
+.shell-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.auth-switch {
+  color: var(--muted);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* ssh keys are one long unbreakable token — wrap inside the cell */
+.agents-key { word-break: break-all; }
+
+.muted {
+  color: var(--muted);
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+}
+
+.hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* mockup base sizing for text fields */
+select,
+input[type="text"],
+input[type="password"],
+input[type="date"] {
+  font: inherit;
+  padding: 5px 9px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* scroll containers clip outward rings — draw them inside the edge */
+.table-wrap:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.table-wrap thead th > button:focus-visible {
+  outline-offset: -3px;
+}
+
+button {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.approve:hover {
+  filter: brightness(1.08);
+}
+
+button.deny:hover,
+button.deny-confirm:hover {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+/* mockup button family */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn:not(.btn-primary):not(.btn-danger):hover {
+  background: var(--surface-hover);
+}
+
+.btn-primary:hover,
+.btn-danger:hover {
+  filter: brightness(1.12);
+}
+
+.btn-primary {
+  width: 100%;
+  justify-content: center;
+  padding: 8px 12px;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.btn-danger {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+/* login screen — mockup verbatim */
+.login-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 22px;
+}
+
+.login-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.login-title {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.field {
+  margin-bottom: 14px;
+}
+
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+
+.field .hint {
+  display: block;
+  margin-top: 4px;
+}
+
+.err-box {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: var(--error);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 12px;
+  /* mockup relies on a universal margin reset — kill the UA top margin too */
+  margin: 0 0 14px;
+}
+
+.info-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 12px;
+  margin: 0 0 14px;
+}
+
+.error {
+  color: var(--error);
+  margin: 0.5rem 0;
+}
+
+/* panel lost its padding — status messages frame themselves (table-wrap errors included) */
+.panel p.error {
+  margin: 0;
+  padding: 12px 16px;
+}
+
+/* the status <p> stays in the DOM even when empty, so it must not push the button down */
+p[role="status"]:not(.error):not(.err-box):not(.banner):not(.info-box) {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* queue table — horizontal scroll keeps every column legible on narrow screens */
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+thead th {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+
+thead th:has(> button) {
+  padding: 0;
+}
+
+thead th > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 24px;
+  padding: 10px 14px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+thead th[aria-sort] {
+  color: var(--text);
+}
+
+.sort-icon::after {
+  content: "↕";
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.5;
+}
+
+thead th[aria-sort] .sort-icon::after {
+  opacity: 1;
+}
+
+thead th[aria-sort="ascending"] .sort-icon::after {
+  content: "▲";
+}
+
+thead th[aria-sort="descending"] .sort-icon::after {
+  content: "▼";
+}
+
+tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.agent-cell {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.host {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.cmd-cell {
+  max-width: 32rem;
+}
+
+.cmd {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* pref showFullCommand: wrap instead of ellipsis */
+.cmd.full {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+/* pref showDebugInfo */
+.debug-meta {
+  margin: 0.25rem 0 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.risk-cell {
+  white-space: nowrap;
+}
+
+.meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+
+.meter {
+  display: block;
+  flex: 1;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+
+/* meter fills are aria-hidden decoration — the L1/L2/L3 badge carries the exact meaning */
+.fill-ok {
+  width: 30%;
+  background: var(--ok);
+}
+
+.fill-warn {
+  width: 60%;
+  background: var(--warn);
+}
+
+.fill-danger {
+  width: 90%;
+  background: var(--danger);
+}
+
+.level-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* tokens flip with the theme, so the tints adapt on their own */
+.level-badge.danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--error);
+}
+
+.level-badge.review {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  color: #92400e; /* light AA — var(--warn) is decoration-only on white */
+}
+
+.level-badge.safe {
+  border-color: color-mix(in srgb, var(--safe) 35%, transparent);
+  background: color-mix(in srgb, var(--safe) 8%, transparent);
+  color: var(--safe);
+}
+
+.dark .level-badge.review {
+  color: var(--warn);
+}
+
+.age-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.created {
+  display: block;
+  font-size: 12.5px;
+}
+
+.remaining {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.empty-row {
+  text-align: center;
+  color: var(--muted);
+  padding: 1.5rem 0;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.row-actions button {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+button.approve {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  color: var(--safe);
+}
+
+.dark button.approve {
+  color: var(--ok);
+}
+
+button.deny,
+button.deny-confirm {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--error);
+}
+
+.deny-form {
+  display: flex;
+  /* the global form rule stacks — this one stays inline */
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.deny-form input {
+  width: 12rem;
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.deny-form button {
+  width: auto;
+  min-height: 32px;
+}
+
+.deny-cancel {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.deny-cancel:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* new-pending banner — same live region, restyled when filled (selector matches the empty-state margin rule) */
+p[role="status"].banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.banner-dismiss {
+  width: auto;
+  min-width: 2.25rem;
+  height: 36px;
+  min-height: 0;
+  padding-inline: 0.75rem;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+}
+
+/* settings — mockup s-row pattern */
+.settings-subheading {
+  margin: 0;
+  padding: 12px 0 4px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.settings-layout {
+  display: flex;
+  align-items: stretch;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 180px;
+  flex-shrink: 0;
+  padding: 12px 10px;
+  border-right: 1px solid var(--border);
+}
+
+.settings-nav button {
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.settings-nav button:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.settings-nav button[aria-current="true"] {
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.settings-grid {
+  padding: 0;
+}
+
+.settings-content .settings-subheading:first-child {
+  padding-top: 0;
+}
+
+.s-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  gap: 16px;
+}
+
+.s-name {
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.s-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* switch: native switch attr is Safari-only, so hide the checkbox and draw the pill on a sibling track */
+.switch {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--text) 45%, var(--border));
+  background: var(--surface-2);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 150ms ease;
+}
+
+.switch-input:checked + .switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch-input:checked + .switch-track::after {
+  transform: translateX(20px);
+  background: var(--on-accent);
+}
+
+.switch-input:focus-visible + .switch-track {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-form {
+  padding: 8px 0 12px;
+  max-width: 380px;
+}
+
+.account-form h4 {
+  margin: 0 0 8px;
+}
+
+/* backend inspector — read-only facts, no form */
+.inspector {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 12px;
+}
+
+.inspector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.inspector-row span {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.inspector-row code {
+  font-family: var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-section .icon-btn {
+  margin-top: 10px;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.filter-bar label {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.filter-bar input,
+.filter-bar select {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.filter-bar input[type="text"],
+.filter-bar input[type="search"] {
+  width: 140px;
+}
+
+.log-filters {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.log-filters .field {
+  width: auto;
+  flex: 1 1 150px;
+  max-width: 220px;
+  margin-bottom: 0;
+}
+
+.log-filters .field select {
+  width: 100%;
+  padding: 8px 10px;
+  font-family: var(--mono);
+}
+
+.log-filters .row-actions {
+  justify-content: flex-start;
+  align-self: flex-end;
+  flex: 0 0 auto;
+}
+
+/* policies dry-run — real-time classification bar, mirrors panel-head rhythm */
+.dry-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+/* mono field — the global input rule sizes text fields, this one stays compact on desktop */
+.dry-bar input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.dry-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.dry-verdict {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cmd-family {
+  font-family: var(--mono);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* iOS zoom guard — mono stays ≥16px under a coarse pointer */
+@media (pointer: coarse) {
+  .dry-bar input,
+  .deny-form input,
+  .field input,
+  .filter-bar input,
+  .filter-bar select,
+  select {
+    font-size: max(1rem, 1em);
+  }
+}
+
+/* screen-reader-only label — visually hidden, still announced */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .shell-top {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+  }
+
+  .header-left {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .container {
+    padding: 0 1rem;
+    margin-block: 16px;
+  }
+
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    padding: 8px 12px;
+  }
+
+  .settings-nav button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+/* forced colors strips box-shadow — restore real borders so hairline edges survive */
+@media (forced-colors: active) {
+  .panel,
+  .login-card {
+    border: 1px solid CanvasText;
+  }
+
+  .panel-head,
+  .s-row {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .shell-top {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .tab.active {
+    border-bottom: 2px solid CanvasText;
+  }
+
+  .icon-btn[aria-pressed="true"] {
+    border: 2px solid CanvasText;
+  }
+
+  .meter {
+    border: 1px solid CanvasText;
+  }
+
+  .settings-nav button[aria-current="true"] {
+    border: 1px solid CanvasText;
+  }
+
+  .switch-track {
+    border: 1px solid CanvasText;
+  }
+
+  .switch-track::after,
+  .switch-input:checked + .switch-track::after {
+    background: CanvasText;
+  }
+}
+
+@media (max-width: 520px) {
+  .panel {
+    border-radius: 0;
+  }
+
+  .row-actions,
+  .deny-form {
+    width: 100%;
+  }
+
+  /* full command readable on touch — ellipsis stays for desktop */
+  .cmd {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+  }
+
+  .row-actions button,
+  .deny-form input {
+    flex: 1;
+    width: auto;
+  }
+}

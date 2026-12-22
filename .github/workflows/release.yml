@@ -1,0 +1,66 @@
+name: Release
+
+# Dormant until a v* tag is pushed — no tags exist yet.
+on:
+  push:
+    tags: ['v*']
+
+env:
+  REGISTRY: docker.io
+  IMAGE_NAME: armanoide/agentgate
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      # latest is attached to every v* tag push (raw value, not semver-derived).
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=AgentGate
+            org.opencontainers.image.description=SSH gateway for AI agents with human approval: gateway daemon and separate signing process
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          body: |
+            ## Docker image
+
+            ```bash
+            docker pull armanoide/agentgate:${{ github.ref_name }}
+            ```
+
+            Also available as `armanoide/agentgate:latest`
+
+            [View on Docker Hub](https://hub.docker.com/r/armanoide/agentgate)
+          generate_release_notes: false

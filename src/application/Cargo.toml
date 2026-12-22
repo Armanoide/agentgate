@@ -1,0 +1,15 @@
+[package]
+name = "application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { workspace = true }
+argon2 = { workspace = true }
+async-trait = { workspace = true }
+rand_core = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+memory = { workspace = true }
+tokio = { workspace = true }

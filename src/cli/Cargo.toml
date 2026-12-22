@@ -1,0 +1,24 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "agentgate"
+path = "src/main.rs"
+
+[dependencies]
+gateway = { path = "../gateway" }
+client = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+ssh-key = { workspace = true }
+rand_core = { workspace = true }
+
+[dev-dependencies]
+domain = { workspace = true }
+application = { workspace = true }
+stores = { path = "../stores" }
+memory = { workspace = true }
+async-trait = { workspace = true }
+tokio-postgres = { workspace = true }

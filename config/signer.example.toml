@@ -1,0 +1,16 @@
+# AgentGate signer configuration — example.
+# The signer is the enforcement point: dedicated Unix user, local socket only,
+# one function — signing commands backed by a valid grant in Redis. No TLS,
+# no HTTP, no SSH; the only network it touches is loopback Redis.
+
+socket_path = "/run/agentgate/signer.sock"
+redis_addr = "127.0.0.1:6379"
+# Owner-only readable (mode 0600) — the signer refuses to boot if group or
+# other can read the key (any group/other permission bit at all). Ed25519,
+# OpenSSH format.
+key_path = "/etc/agentgate/signer_ed25519"
+# Group the socket is granted to (mode 0660). The signer and the gateway run
+# under different Unix users (AC: dedicated user) — the gateway connects over
+# the shared group. Absent → mode 0600, owner only (use when signer and
+# gateway share a user). The group must exist; unknown groups refuse the boot.
+# socket_group = "agentgate"
