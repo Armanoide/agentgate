@@ -1,0 +1,220 @@
+//! The approve/deny flows against the in-memory adapters — moved with the
+//! flows out of the engine. They live here, in `application/tests/`, against the
+//! `memory` dev-dependency: there is no `application → memory → application`
+//! cycle to work around, the trait objects unify fine in this crate.
+
+mod harness;
+use application::decisions::{run_approve, ApproveArgs, ApproveError};
+use application::ports::{ApprovalStore, GrantStore, LogStore};
+use async_trait::async_trait;
+use domain::error::CoreError;
+use domain::grant::DEFAULT_GRANT_TTL;
+use domain::hash_chain::ChainEntry;
+use domain::model::{CommandRecord, DecisionOutcome, DecisionRecord, Level, LogFilter};
+use domain::request::REQUEST_TTL;
+use harness::decisions::{args, fixture_request};
+use memory::{MemoryApprovalStore, MemoryGrantStore, MemoryLogStore};
+use std::time::Duration;
+
+#[tokio::test]
+async fn approve_refuses_without_open_request_and_places_nothing() {
+    let approvals = MemoryApprovalStore::default();
+    let grants = MemoryGrantStore::default();
+    let logs = MemoryLogStore::default();
+
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("no request — refuse");
+
+    assert!(matches!(err, ApproveError::Refused(_)));
+    assert_eq!(err.exit_code(), 6);
+    assert_eq!(err.message(), "no open request for (agent, family, host)");
+    assert_eq!(
+        grants
+            .check("agent1", "docker restart", "host1")
+            .await
+            .unwrap(),
+        None,
+        "no grant without a request"
+    );
+    assert!(logs.decisions().is_empty(), "no decision without a request");
+}
+
+#[tokio::test]
+async fn approve_places_grant_and_journals_approved_decision() {
+    let approvals = MemoryApprovalStore::default();
+    let grants = MemoryGrantStore::default();
+    let logs = MemoryLogStore::default();
+    approvals
+        .create(&fixture_request(), REQUEST_TTL)
+        .await
+        .expect("create");
+
+    run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect("approve");
+
+    let ttl = grants
+        .check("agent1", "docker restart", "host1")
+        .await
+        .unwrap()
+        .expect("grant placed");
+    assert!(
+        ttl > DEFAULT_GRANT_TTL - Duration::from_secs(10) && ttl <= DEFAULT_GRANT_TTL,
+        "grant placed with the 5 min TTL (remaining {ttl:?})"
+    );
+
+    let decisions = logs.decisions();
+    assert_eq!(decisions.len(), 1, "one decision row");
+    assert_eq!(decisions[0].outcome, DecisionOutcome::Approved);
+    assert_eq!(decisions[0].decided_by, "operatorA");
+    assert_eq!(decisions[0].level, Level::LDanger);
+    assert_eq!(decisions[0].grant_ttl, Some(DEFAULT_GRANT_TTL));
+    assert_eq!(decisions[0].reason, None);
+}
+
+#[tokio::test]
+async fn approve_with_failing_log_store_still_reports_honestly() {
+    struct FailingLogStore;
+
+    #[async_trait]
+    impl LogStore for FailingLogStore {
+        async fn append_command(&self, _record: &CommandRecord) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn append_decision(&self, _record: &DecisionRecord) -> Result<(), CoreError> {
+            Err(CoreError::LogStore("postgres down".into()))
+        }
+        async fn search(&self, _filter: &LogFilter) -> Result<Vec<CommandRecord>, CoreError> {
+            Ok(vec![])
+        }
+        async fn chain_commands(&self) -> Result<Vec<ChainEntry<CommandRecord>>, CoreError> {
+            Ok(vec![])
+        }
+        async fn chain_decisions(&self) -> Result<Vec<ChainEntry<DecisionRecord>>, CoreError> {
+            Ok(vec![])
+        }
+    }
+
+    let approvals = MemoryApprovalStore::default();
+    let grants = MemoryGrantStore::default();
+    let failing = FailingLogStore;
+    approvals
+        .create(&fixture_request(), REQUEST_TTL)
+        .await
+        .expect("create");
+
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &failing,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("decision journal fails — report it");
+
+    // the grant IS placed — the operator must not be told "success"
+    assert!(matches!(err, ApproveError::Store(_)));
+    assert_eq!(err.exit_code(), 9);
+    assert!(
+        grants
+            .check("agent1", "docker restart", "host1")
+            .await
+            .unwrap()
+            .is_some(),
+        "grant was placed before the decision failed"
+    );
+}
+
+#[tokio::test]
+async fn approve_for_other_host_refuses_with_open_request() {
+    let approvals = MemoryApprovalStore::default();
+    let grants = MemoryGrantStore::default();
+    let logs = MemoryLogStore::default();
+    approvals
+        .create(&fixture_request(), REQUEST_TTL)
+        .await
+        .expect("create");
+
+    // same agent+family, other host — the request does not match
+    let orphan = ApproveArgs {
+        agent: "agent1".into(),
+        family: "docker restart".into(),
+        host: "host2".into(),
+    };
+    let err = run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &orphan,
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect_err("other host — refuse");
+    assert!(matches!(err, ApproveError::Refused(_)));
+    assert_eq!(err.exit_code(), 6);
+    assert!(logs.decisions().is_empty());
+}
+
+/// A request that carries an id: approving its scope must kill the mapping
+/// too, or the dead id resolves to approve the next request on the scope.
+#[tokio::test]
+async fn approve_kills_the_requests_mapping_whatever_the_operator_typed() {
+    let approvals = MemoryApprovalStore::default();
+    let grants = MemoryGrantStore::default();
+    let logs = MemoryLogStore::default();
+    let mut request = fixture_request();
+    request.id = Some("a7f2-9c3d".into());
+    approvals
+        .create(&request, REQUEST_TTL)
+        .await
+        .expect("create");
+    approvals
+        .mapping_create("a7f2-9c3d", "agent1", "docker restart", "host1")
+        .await
+        .expect("mapping");
+
+    run_approve(
+        &approvals,
+        &grants,
+        &logs,
+        &args(),
+        "",
+        "operatorA",
+        DEFAULT_GRANT_TTL,
+    )
+    .await
+    .expect("approve");
+
+    assert!(grants
+        .check("agent1", "docker restart", "host1")
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        approvals.mapping_get("a7f2-9c3d").await.unwrap(),
+        None,
+        "the id is dead with the request"
+    );
+}
