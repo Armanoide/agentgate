@@ -8,6 +8,7 @@ Invocation: `agentgate-signer <config.toml>`, else `$AGENTGATE_CONFIG`; with nei
 |---|---|---|
 | `socket_path` | yes | Unix socket to serve; non-empty. A stale socket is removed at boot; an unbindable parent fails boot. |
 | `redis_addr` | yes | Bare `host:port` (no `redis://`); port must parse as u16. Read-only `PTTL` + `GET` on grant keys, fresh connection per request. |
+| `redis_password` | no | Redis/Valkey AUTH password, percent-encoded in the connection URL; absent = no AUTH. |
 | `key_path` | yes | OpenSSH Ed25519 signing key, mode `0600` or stricter; any group/other bit refuses boot. |
 | `socket_group` | no | Shared group for mode `0660`; absent = `0600` owner-only. Unknown group refuses boot. |
 

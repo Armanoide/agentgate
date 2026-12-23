@@ -238,3 +238,37 @@ fn host_entry_requires_both_fields() {
     let err = GatewayConfig::from_toml(&toml).unwrap_err();
     assert!(matches!(err, CoreError::Config(_)), "{err}");
 }
+
+#[test]
+fn parses_optional_store_passwords() {
+    let toml = format!(
+        "{MINIMAL}\npostgres_password = \"pg-secret\"\nredis_password = \"redis-secret\"\n"
+    );
+    let cfg = GatewayConfig::from_toml(&toml).expect("password keys must parse");
+    assert_eq!(cfg.postgres_password.as_deref(), Some("pg-secret"));
+    assert_eq!(cfg.redis_password.as_deref(), Some("redis-secret"));
+    let cfg = GatewayConfig::from_toml(MINIMAL).expect("absent keys default to None");
+    assert!(cfg.postgres_password.is_none());
+    assert!(cfg.redis_password.is_none());
+}
+
+#[test]
+fn url_helpers_encode_password_and_keep_credential_free_forms() {
+    assert_eq!(
+        postgres_url("10.0.10.5:5432", None),
+        "postgres://agentgate@10.0.10.5:5432/agentgate"
+    );
+    assert_eq!(
+        postgres_url("10.0.10.5:5432", Some("p@ss:w/rd")),
+        "postgres://agentgate:p%40ss%3Aw%2Frd@10.0.10.5:5432/agentgate"
+    );
+    assert_eq!(redis_url("10.0.10.5:6379", None), "redis://10.0.10.5:6379");
+    assert_eq!(
+        redis_url("10.0.10.5:6379", Some("p@ss:w/rd")),
+        "redis://:p%40ss%3Aw%2Frd@10.0.10.5:6379"
+    );
+    assert_eq!(
+        redis_url("10.0.10.5:6379", Some("plain_AZ-09~")),
+        "redis://:plain_AZ-09~@10.0.10.5:6379"
+    );
+}

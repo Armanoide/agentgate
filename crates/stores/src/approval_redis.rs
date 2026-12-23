@@ -22,9 +22,12 @@ impl RedisApprovalStore {
     /// `redis_addr` is a bare host:port (like postgres_addr) — the redis://
     /// scheme is added here. Construction does no I/O.
     pub fn from_config(config: &GatewayConfig) -> Result<Self, CoreError> {
-        redis::Client::open(format!("redis://{}", config.redis_addr))
-            .map(|client| Self { client })
-            .map_err(|e| CoreError::Config(format!("redis addr {}: {e}", config.redis_addr)))
+        redis::Client::open(domain::config::redis_url(
+            &config.redis_addr,
+            config.redis_password.as_deref(),
+        ))
+        .map(|client| Self { client })
+        .map_err(|e| CoreError::Config(format!("redis addr {}: {e}", config.redis_addr)))
     }
 
     /// One fresh connection per op — reconnect-per-op is deliberate: a

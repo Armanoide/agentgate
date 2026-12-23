@@ -26,23 +26,24 @@ use row_mapping::{
 
 pub struct PostgresLogStore {
     addr: String,
+    password: Option<String>,
 }
 
 impl PostgresLogStore {
     /// `postgres_addr` is a bare host:port — construction does no I/O, it
-    /// only proves the addr parses. Trust auth, no password: sandbox shape;
-    /// prod credentials arrive with the production wiring.
+    /// only proves the addr parses.
     pub fn from_config(config: &GatewayConfig) -> Result<Self, CoreError> {
         parse_host_port(&config.postgres_addr)?;
         Ok(Self {
             addr: config.postgres_addr.clone(),
+            password: config.postgres_password.clone(),
         })
     }
 
     /// One fresh connection per op — reconnect-per-op rationale lives in
     /// [`crate::connect`].
     async fn connect(&self) -> Result<tokio_postgres::Client, CoreError> {
-        crate::connect(&self.addr).await
+        crate::connect(&self.addr, self.password.as_deref()).await
     }
 
     /// Serialize appends on a transaction-scoped advisory lock, chain onto

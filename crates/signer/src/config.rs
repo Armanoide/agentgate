@@ -11,6 +11,9 @@ pub struct SignerConfig {
     pub socket_path: PathBuf,
     /// Bare host:port (like the gateway's redis_addr) — scheme added here.
     pub redis_addr: String,
+    /// Redis/Valkey password; absent → no AUTH.
+    #[serde(default)]
+    pub redis_password: Option<String>,
     /// Ed25519 signing key, OpenSSH format, owner-only readable.
     pub key_path: PathBuf,
     /// Group the socket is granted to (mode 0660). Absent → 0600 (owner only).
@@ -55,5 +58,19 @@ mod tests {
                 "must refuse: {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_optional_redis_password() {
+        let cfg = SignerConfig::from_toml(
+            "socket_path = \"/s\"\nredis_addr = \"127.0.0.1:6379\"\nkey_path = \"/k\"\nredis_password = \"p@ss:w/rd\"\n",
+        )
+        .expect("password key must parse");
+        assert_eq!(cfg.redis_password.as_deref(), Some("p@ss:w/rd"));
+        let cfg = SignerConfig::from_toml(
+            "socket_path = \"/s\"\nredis_addr = \"127.0.0.1:6379\"\nkey_path = \"/k\"\n",
+        )
+        .expect("absent key defaults to None");
+        assert!(cfg.redis_password.is_none());
     }
 }

@@ -25,6 +25,38 @@ pub fn parse_host_port(addr: &str) -> Result<(&str, u16), CoreError> {
     Ok((host, port))
 }
 
+/// Percent-encode a password for a URL userinfo (RFC 3986 unreserved kept).
+fn encode_password(password: &str) -> String {
+    password
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Postgres URL for the `agentgate` identity; absent password → trust form.
+pub fn postgres_url(addr: &str, password: Option<&str>) -> String {
+    match password {
+        Some(p) => format!(
+            "postgres://agentgate:{}@{addr}/agentgate",
+            encode_password(p)
+        ),
+        None => format!("postgres://agentgate@{addr}/agentgate"),
+    }
+}
+
+/// Redis URL for a bare `host:port`; absent password → no-credentials form.
+pub fn redis_url(addr: &str, password: Option<&str>) -> String {
+    match password {
+        Some(p) => format!("redis://:{}@{addr}", encode_password(p)),
+        None => format!("redis://{addr}"),
+    }
+}
+
 /// Full gateway configuration.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,8 +67,14 @@ pub struct GatewayConfig {
     pub bao_addr: String,
     /// Postgres 16 address (TCP).
     pub postgres_addr: String,
+    /// Postgres password; absent → trust auth (sandbox shape).
+    #[serde(default)]
+    pub postgres_password: Option<String>,
     /// Redis address (TCP).
     pub redis_addr: String,
+    /// Redis/Valkey password; absent → no AUTH.
+    #[serde(default)]
+    pub redis_password: Option<String>,
     /// Unix socket of the signer.
     pub signer_socket: PathBuf,
     /// CredsProvider backend choice — one line of config.

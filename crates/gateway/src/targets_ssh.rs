@@ -28,6 +28,7 @@ const MAX_STREAM_BYTES: usize = 1024 * 1024;
 
 pub struct SshTargetExecutor {
     addr: String,
+    password: Option<String>,
     hosts: Vec<HostConfig>,
     synced: OnceCell<()>,
 }
@@ -39,6 +40,7 @@ impl SshTargetExecutor {
         parse_host_port(&config.postgres_addr)?;
         Ok(Self {
             addr: config.postgres_addr.clone(),
+            password: config.postgres_password.clone(),
             hosts: config.hosts.clone(),
             synced: OnceCell::new(),
         })
@@ -49,7 +51,9 @@ impl SshTargetExecutor {
     /// table, which means SSH nowhere — fail-closed by construction.
     async fn sync_hosts(&self) -> Result<(), CoreError> {
         self.synced
-            .get_or_try_init(|| async { hosts::seed(&self.addr, self.hosts.clone()).await })
+            .get_or_try_init(|| async {
+                hosts::seed(&self.addr, self.password.as_deref(), self.hosts.clone()).await
+            })
             .await?;
         Ok(())
     }
@@ -168,7 +172,9 @@ async fn authenticate_and_exec(
 impl TargetExecutor for SshTargetExecutor {
     async fn execute(&self, command: &Command, creds: &SshCreds) -> Result<ExecOutput, CoreError> {
         self.sync_hosts().await?;
-        let pinned = hosts::pinned_host_key(&self.addr, &command.target_host).await?;
+        let pinned =
+            hosts::pinned_host_key(&self.addr, self.password.as_deref(), &command.target_host)
+                .await?;
         // fail closed: no pinned key for this exact target → never connect
         let pinned = pinned.ok_or_else(|| {
             CoreError::Ssh(format!("no pinned host key for {}", command.target_host))

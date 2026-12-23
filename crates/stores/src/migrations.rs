@@ -79,7 +79,8 @@ fn version_of(name: &str) -> Result<i32, CoreError> {
 /// Apply every migration newer than the journal's head, in order. Already
 /// journalled versions are skipped — a second boot is a no-op read.
 pub async fn migrate(config: &GatewayConfig) -> Result<(), CoreError> {
-    let mut client = crate::connect(&config.postgres_addr).await?;
+    let mut client =
+        crate::connect(&config.postgres_addr, config.postgres_password.as_deref()).await?;
     client
         .batch_execute(JOURNAL_DDL)
         .await

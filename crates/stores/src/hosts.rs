@@ -5,10 +5,14 @@
 use domain::config::HostConfig;
 use domain::error::CoreError;
 
-pub async fn seed(postgres_addr: &str, hosts: Vec<HostConfig>) -> Result<(), CoreError> {
+pub async fn seed(
+    postgres_addr: &str,
+    postgres_password: Option<&str>,
+    hosts: Vec<HostConfig>,
+) -> Result<(), CoreError> {
     // Ssh variant, not LogStore: these feed the ssh executor path, which
     // fails closed as Ssh (contract pinned by its tests).
-    let pg = crate::connect(postgres_addr)
+    let pg = crate::connect(postgres_addr, postgres_password)
         .await
         .map_err(|e| CoreError::Ssh(format!("{e}")))?;
     for host in &hosts {
@@ -28,9 +32,10 @@ pub async fn seed(postgres_addr: &str, hosts: Vec<HostConfig>) -> Result<(), Cor
 
 pub async fn pinned_host_key(
     postgres_addr: &str,
+    postgres_password: Option<&str>,
     target_host: &str,
 ) -> Result<Option<String>, CoreError> {
-    let pg = crate::connect(postgres_addr)
+    let pg = crate::connect(postgres_addr, postgres_password)
         .await
         .map_err(|e| CoreError::Ssh(format!("{e}")))?;
     let pinned: Option<String> = pg

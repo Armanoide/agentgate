@@ -72,17 +72,18 @@ pub async fn run(config: SignerConfig) -> Result<(), CoreError> {
         .map_err(|e| CoreError::Signer(format!("bind {}: {e}", config.socket_path.display())))?;
     set_socket_permissions(&config.socket_path, config.socket_group.as_deref())?;
     println!("agentgate-signer serving {}", config.socket_path.display());
+    let redis_url = domain::config::redis_url(&config.redis_addr, config.redis_password.as_deref());
     loop {
         let (stream, _) = listener
             .accept()
             .await
             .map_err(|e| CoreError::Signer(format!("accept: {e}")))?;
         let key = key.clone();
-        let redis_addr = config.redis_addr.clone();
+        let redis_url = redis_url.clone();
         tokio::spawn(async move {
             // one request per connection; refusals answer on the socket, so
             // there is nothing to log — and request content must never be.
-            let _ = serve_connection(stream, &key, &redis_addr).await;
+            let _ = serve_connection(stream, &key, &redis_url).await;
         });
     }
 }
@@ -90,7 +91,7 @@ pub async fn run(config: SignerConfig) -> Result<(), CoreError> {
 async fn serve_connection(
     mut stream: UnixStream,
     key: &ssh_key::PrivateKey,
-    redis_addr: &str,
+    redis_url: &str,
 ) -> std::io::Result<()> {
     // shortcut: no read timeout — a silent client pins a task + fd. The socket
     // is local and permission-guarded, so the risk is a local client idling,
@@ -119,7 +120,7 @@ async fn serve_connection(
         Err(_) => serde_json::json!({"error": "malformed request"}),
         Ok(wire) => {
             let request = SignatureRequest::from(wire);
-            match check_and_sign(key, redis_addr, &request).await {
+            match check_and_sign(key, redis_url, &request).await {
                 Ok(body) => body,
                 Err(reason) => serde_json::json!({"error": reason}),
             }
@@ -132,15 +133,14 @@ async fn serve_connection(
 /// then sign. Infra failures answer generically — no detail leak.
 async fn check_and_sign(
     key: &ssh_key::PrivateKey,
-    redis_addr: &str,
+    redis_url: &str,
     request: &SignatureRequest,
 ) -> Result<serde_json::Value, String> {
     validate_request(request).map_err(|e| e.to_string())?;
     let grant = grant_key(&request.agent, &request.family, &request.target_host);
     // fresh connection per request — a pooled one outliving a Redis restart
     // would poison every later check (same reasoning as the gateway adapter)
-    let client = redis::Client::open(format!("redis://{redis_addr}"))
-        .map_err(|_| "grant check failed".to_string())?;
+    let client = redis::Client::open(redis_url).map_err(|_| "grant check failed".to_string())?;
     let config = tokio_redis_config();
     let mut conn = client
         .get_multiplexed_async_connection_with_config(&config)

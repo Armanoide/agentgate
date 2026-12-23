@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub struct PostgresUserStore {
     addr: String,
+    password: Option<String>,
 }
 
 impl PostgresUserStore {
@@ -15,11 +16,12 @@ impl PostgresUserStore {
         parse_host_port(&config.postgres_addr)?;
         Ok(Self {
             addr: config.postgres_addr.clone(),
+            password: config.postgres_password.clone(),
         })
     }
 
     async fn connect(&self) -> Result<tokio_postgres::Client, CoreError> {
-        crate::connect(&self.addr).await
+        crate::connect(&self.addr, self.password.as_deref()).await
     }
 }
 

@@ -21,9 +21,12 @@ impl RedisGrantStore {
     /// `redis_addr` is a bare host:port (like postgres_addr) — the redis://
     /// scheme is added here. Construction does no I/O.
     pub fn from_config(config: &GatewayConfig) -> Result<Self, CoreError> {
-        redis::Client::open(format!("redis://{}", config.redis_addr))
-            .map(|client| Self { client })
-            .map_err(|e| CoreError::Config(format!("redis addr {}: {e}", config.redis_addr)))
+        redis::Client::open(domain::config::redis_url(
+            &config.redis_addr,
+            config.redis_password.as_deref(),
+        ))
+        .map(|client| Self { client })
+        .map_err(|e| CoreError::Config(format!("redis addr {}: {e}", config.redis_addr)))
     }
 
     /// One fresh connection per op — reconnect-per-op is deliberate: a
@@ -142,4 +145,42 @@ impl GrantStore for RedisGrantStore {
 /// Factory mirroring `build_creds_provider`, wired by the gateway composition root.
 pub fn build_grant_store(config: &GatewayConfig) -> Result<Box<dyn GrantStore>, CoreError> {
     Ok(Box::new(RedisGrantStore::from_config(config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(redis_password: &str) -> GatewayConfig {
+        GatewayConfig::from_toml(&format!(
+            "listen = \"127.0.0.1:8443\"\nbao_addr = \"https://127.0.0.1:8200\"\npostgres_addr = \"127.0.0.1:5432\"\nredis_addr = \"127.0.0.1:6379\"\nsigner_socket = \"/run/agentgate/signer.sock\"\nredis_password = \"{redis_password}\"\n"
+        ))
+        .expect("config must parse")
+    }
+
+    #[test]
+    fn redis_password_reaches_the_client() {
+        let store = RedisGrantStore::from_config(&config("p@ss:w/rd")).expect("store");
+        assert_eq!(
+            store
+                .client
+                .get_connection_info()
+                .redis_settings()
+                .password(),
+            Some("p@ss:w/rd")
+        );
+        let plain = GatewayConfig::from_toml(
+            "listen = \"127.0.0.1:8443\"\nbao_addr = \"https://127.0.0.1:8200\"\npostgres_addr = \"127.0.0.1:5432\"\nredis_addr = \"127.0.0.1:6379\"\nsigner_socket = \"/run/agentgate/signer.sock\"\n",
+        )
+        .expect("config must parse");
+        let store = RedisGrantStore::from_config(&plain).expect("store");
+        assert_eq!(
+            store
+                .client
+                .get_connection_info()
+                .redis_settings()
+                .password(),
+            None
+        );
+    }
 }

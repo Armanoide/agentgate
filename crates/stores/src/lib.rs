@@ -20,8 +20,11 @@ use domain::error::CoreError;
 use std::time::Duration;
 
 /// Reconnect-per-op is deliberate: a connection outliving a Postgres restart poisons every call.
-pub(crate) async fn connect(postgres_addr: &str) -> Result<tokio_postgres::Client, CoreError> {
-    let url = format!("postgres://agentgate@{postgres_addr}/agentgate");
+pub(crate) async fn connect(
+    postgres_addr: &str,
+    postgres_password: Option<&str>,
+) -> Result<tokio_postgres::Client, CoreError> {
+    let url = domain::config::postgres_url(postgres_addr, postgres_password);
     let mut config = url
         .parse::<tokio_postgres::Config>()
         .map_err(|e| CoreError::LogStore(format!("postgres addr {postgres_addr}: {e}")))?;
