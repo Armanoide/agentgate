@@ -40,7 +40,7 @@ done
 
 READY=0
 for _ in $(seq 1 30); do
-    if docker exec "$NAME" pg_isready -U agentgate -d agentgate >/dev/null 2>&1; then
+    if docker exec "$NAME" pg_isready -h 127.0.0.1 -p 5432 -U agentgate -d agentgate >/dev/null 2>&1; then
         READY=1
         break
     fi
