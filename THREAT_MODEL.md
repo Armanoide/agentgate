@@ -9,7 +9,7 @@ What AgentGate guarantees and what it does not. Derived from implemented behavio
 - **Signature proves identity, not approval.** The Ed25519 signature authenticates the agent and unlocks nothing. Requests older or newer than 300 s are refused.
 - **Signer is separate.** The gateway holds no signing key; it asks over a Unix socket. The signer re-checks the grant in Redis (`PTTL` + `GET`, exact scope) and signs a canonical versioned payload bound to the pinned host key and remaining TTL. A compromised gateway cannot mint an approval signature.
 - **Grants and requests expire.** A grant is one (agent, family, host) scope, default 5 min, Redis native TTL. An open request lives 5 min; stale approvals are refused and journaled as expired; a rotated host key invalidates open requests; an approved id dies with its request.
-- **Throwaway SSH credentials.** In-memory keypair certified by the OpenBao SSH CA for user `agent`, 10-minute TTL. Config holds paths, not secrets (cert/key paths only); the optional DB/Redis passwords are the exception (file mode 600, redacted in `Debug`). Gateway → OpenBao is mTLS.
+- **Throwaway SSH credentials.** In-memory keypair certified by the OpenBao SSH CA for user `agent`, 10-minute TTL. Config holds paths, not secret values; the optional DB/Redis passwords are the exception (redacted in `Debug`). Gateway → OpenBao is mTLS.
 - **Pinned host keys.** Exactly one pinned OpenSSH key per target; other keys and unpinned hosts are refused.
 - **Decisions need an operator token.** `/api/decision` checks the agent signature and `X-Operator-Token` in constant time against `operator_token_file`; journals configured `operator_name`. Console decisions use the session.
 - **Tamper-evident audit.** Every command and decision row is SHA-256 hash-chained; a periodic job recomputes chains, finds the first lying row, can anchor tips in `chain_state_file`, alerts over ntfy. Read-only, off the authorization path. Every attempt lands in Postgres.
@@ -25,3 +25,4 @@ What AgentGate guarantees and what it does not. Derived from implemented behavio
 - **Redaction is partial.** PEM blocks, GitHub/Slack token shapes, Bearer headers, `password=`/`token=` pairs masked in output and journaled `command_raw`; arbitrary secrets not detected.
 - **Signer socket has no read timeout.** A silent local client can pin a task; the socket is permission-guarded.
 - **Operator identity is shared-token based.** `$USER` is advisory; console trusts the session.
+- **Config file permissions are the operator's responsibility.** The gateway does not check the config file mode; the file holds private key paths and optional DB/Redis passwords.
