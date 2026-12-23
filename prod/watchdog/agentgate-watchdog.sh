@@ -13,23 +13,21 @@ set -euo pipefail
 : "${STATE_FILE:=/var/lib/agentgate-watchdog/state}"
 : "${NTFY_URL:=https://notif.armanoide.net}"
 : "${NTFY_TOPIC:=agentgate}"
-: "${NTFY_USER:=agentgate}"
-: "${NTFY_PASSWORD_FILE:=$DEPLOY_DIR/config/ntfy.pass}"
+: "${NTFY_NETRC:=/etc/agentgate/ntfy.netrc}"
+: "${BACKOFF_SECS:=300}"
 
 gateway_cid() { docker compose -f "$COMPOSE_FILE" ps -q gateway 2>/dev/null | head -n1 || true; }
 gateway_health() {
-  curl -kfsS https://127.0.0.1:3022/healthz >/dev/null 2>&1 \
-    || curl -f http://127.0.0.1:3022/healthz >/dev/null 2>&1
+  curl -kfsS --max-time 10 https://127.0.0.1:3022/healthz >/dev/null 2>&1 \
+    || curl -fsS --max-time 10 http://127.0.0.1:3022/healthz >/dev/null 2>&1
 }
 
 notify() {
-  local pass
-  if [ ! -r "$NTFY_PASSWORD_FILE" ]; then
-    echo "watchdog: ntfy password file unreadable: $NTFY_PASSWORD_FILE" >&2
+  if [ ! -r "$NTFY_NETRC" ]; then
+    echo "watchdog: ntfy netrc unreadable: $NTFY_NETRC" >&2
     return 0
   fi
-  pass=$(<"$NTFY_PASSWORD_FILE")
-  curl -fsS -u "$NTFY_USER:$pass" -H "Title: agentgate-watchdog" \
+  curl -fsS --max-time 15 --netrc-file "$NTFY_NETRC" -H "Title: agentgate-watchdog" \
     -d "$1" "$NTFY_URL/$NTFY_TOPIC" >/dev/null || echo "watchdog: ntfy send failed" >&2
 }
 
@@ -46,11 +44,14 @@ read_counts() {
 
 mkdir -p "$(dirname "$STATE_FILE")"
 read_counts
-if [ -r "$STATE_FILE" ]; then
-  read -r prev_gw prev_signer < "$STATE_FILE" || true
-else
-  prev_gw=$gw_restarts prev_signer=$signer_restarts
+prev_gw=$gw_restarts prev_signer=$signer_restarts last_attempt=0 last_sig=""
+if [ -e "$STATE_FILE" ]; then
+  read -r prev_gw prev_signer last_attempt last_sig < "$STATE_FILE" || true
 fi
+# Malformed or empty state falls back to zero counts / no prior attempt.
+[[ "$prev_gw" =~ ^[0-9]+$ ]] || prev_gw=0
+[[ "$prev_signer" =~ ^[0-9]+$ ]] || prev_signer=0
+[[ "$last_attempt" =~ ^[0-9]+$ ]] || last_attempt=0
 
 signer_active=$(systemctl is-active agentgate-signer 2>/dev/null || true)
 gateway_ok=false
@@ -66,23 +67,42 @@ if [ "$gw_restarts" -gt "$prev_gw" ] || [ "$signer_restarts" -gt "$prev_signer" 
   alerts+=("restart since last check (gateway $prev_gw->$gw_restarts, signer $prev_signer->$signer_restarts)")
 fi
 
+sig="$gateway_ok $gw_running $signer_active $gw_restarts $signer_restarts"
+now=$(date +%s)
 if [ "${#problems[@]}" -gt 0 ]; then
-  alerts+=("UNHEALTHY: ${problems[*]}")
-  restarted=""
-  if [ "$gateway_ok" != true ] || [ "$gw_running" != true ]; then
-    docker compose -f "$COMPOSE_FILE" up -d --force-recreate gateway >/dev/null 2>&1 || true
-    restarted+="gateway "
+  if [ "$last_attempt" -gt 0 ] && [ "$sig" = "$last_sig" ] \
+     && [ $((now - last_attempt)) -lt "$BACKOFF_SECS" ]; then
+    : # backoff: same unhealthy state since the last attempt, stay quiet
+  else
+    alerts+=("UNHEALTHY: ${problems[*]}")
+    restarted="" failed=""
+    if [ "$gateway_ok" != true ] || [ "$gw_running" != true ]; then
+      if docker compose -f "$COMPOSE_FILE" up -d --force-recreate gateway >/dev/null 2>&1; then
+        restarted+="gateway "
+      else
+        failed+="gateway "
+      fi
+    fi
+    if [ "$signer_active" != active ]; then
+      if systemctl restart agentgate-signer; then
+        restarted+="signer "
+      else
+        failed+="signer "
+      fi
+    fi
+    if [ -n "$restarted" ]; then alerts+=("restarted: $restarted"); fi
+    if [ -n "$failed" ]; then alerts+=("restart failed: $failed"); fi
+    read_counts
+    gateway_ok=false
+    if gateway_health; then gateway_ok=true; fi
+    signer_active=$(systemctl is-active agentgate-signer 2>/dev/null || true)
+    last_attempt=$now
+    last_sig="$gateway_ok $gw_running $signer_active $gw_restarts $signer_restarts"
   fi
-  if [ "$signer_active" != active ]; then
-    systemctl restart agentgate-signer || true
-    restarted+="signer "
-  fi
-  if [ -n "$restarted" ]; then alerts+=("restarted: $restarted"); fi
-  read_counts
 fi
 
 if [ "${#alerts[@]}" -gt 0 ]; then
   notify "$(hostname) ${alerts[*]}"
 fi
 
-printf '%s %s\n' "$gw_restarts" "$signer_restarts" > "$STATE_FILE"
+printf '%s %s %s %s\n' "$gw_restarts" "$signer_restarts" "$last_attempt" "$last_sig" > "$STATE_FILE"

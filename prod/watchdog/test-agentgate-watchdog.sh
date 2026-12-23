@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Self-check for agentgate-watchdog.sh — docker/systemctl/curl stubbed on PATH.
+set -euo pipefail
+
+WD="$(cd "$(dirname "$0")" && pwd)/agentgate-watchdog.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stub="$tmp/bin"
+mkdir -p "$stub"
+
+cat > "$stub/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "docker $*" >> "$STUB_LOG"
+case "$*" in
+  *" ps -q gateway") echo cid123 ;;
+  *"inspect -f {{.State.Running}}"*) echo "${GW_RUNNING:-false}" ;;
+  *"inspect -f {{.RestartCount}}"*) echo "${GW_RESTARTS:-0}" ;;
+  *" up -d"*) exit "${REMEDIATE_EXIT:-0}" ;;
+esac
+EOF
+cat > "$stub/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$STUB_LOG"
+case "$*" in
+  *"NRestarts"*) echo "${SIGNER_RESTARTS:-0}" ;;
+  *"is-active"*) echo "${SIGNER_ACTIVE:-active}"; [ "${SIGNER_ACTIVE:-active}" = active ] ;;
+  *" restart "*) exit "${REMEDIATE_EXIT:-0}" ;;
+esac
+EOF
+cat > "$stub/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$STUB_LOG"
+case "$*" in
+  *notif*) exit 0 ;;
+esac
+[ "${HEALTH_OK:-0}" = 1 ]
+EOF
+chmod +x "$stub/docker" "$stub/systemctl" "$stub/curl"
+touch "$tmp/ntfy.netrc"
+
+export PATH="$stub:$PATH" STUB_LOG="$tmp/log" NTFY_NETRC="$tmp/ntfy.netrc" \
+  DEPLOY_DIR="$tmp" COMPOSE_FILE="$tmp/docker-compose.yaml" STATE_FILE="$tmp/state" \
+  NTFY_URL="https://notif.armanoide.net" NTFY_TOPIC=agentgate BACKOFF_SECS=300
+
+pass=0 fail=0
+check() {
+  local name=$1; shift
+  if "$@"; then echo "PASS: $name"; pass=$((pass + 1)); else echo "FAIL: $name"; fail=$((fail + 1)); fi
+}
+run() { : > "$STUB_LOG"; "$WD"; }
+notified() { grep -q 'curl .*notif' "$STUB_LOG"; }
+remediated() { grep -qE 'docker .*up -d|systemctl .* restart ' "$STUB_LOG"; }
+not_notified() { ! notified; }
+not_remediated() { ! remediated; }
+alert_has() { grep -qF -- "$1" "$STUB_LOG"; }
+
+# 1. healthy baseline, no state file → no alert, no remediation
+rm -f "$STATE_FILE"
+HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "healthy baseline sends no alert" not_notified
+check "healthy baseline remediates nothing" not_remediated
+check "healthy baseline writes state" test -s "$STATE_FILE"
+
+# 2. restart-count increase → alert without remediation
+HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=2 SIGNER_RESTARTS=0 run
+check "restart increase alerts" notified
+check "restart increase names the restart" alert_has "restart since last check"
+check "restart increase remediates nothing" not_remediated
+
+# 3. unhealthy → remediation and alert
+rm -f "$STATE_FILE"
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "unhealthy alerts" notified
+check "unhealthy remediates gateway" remediated
+check "unhealthy reports restarted gateway" alert_has "restarted: gateway "
+
+# 4. backoff suppresses repeat while state is unchanged
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "backoff suppresses repeat alert" not_notified
+check "backoff suppresses repeat remediation" not_remediated
+
+# 5. failed remediation is reported as failed, not restarted
+rm -f "$STATE_FILE"
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 REMEDIATE_EXIT=1 run
+check "failed remediation alerts" notified
+check "failed remediation reports failure" alert_has "restart failed: gateway "
+check "failed remediation does not claim restarted" bash -c '! grep -qF "restarted:" "$STUB_LOG"'
+
+# 6. malformed state falls back to zero without crashing
+printf 'garbage\n' > "$STATE_FILE"
+HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "malformed state does not alert" not_notified
+check "malformed state rewrites clean state" grep -qE '^[0-9]+ [0-9]+ [0-9]+' "$STATE_FILE"
+
+echo "watchdog self-check: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

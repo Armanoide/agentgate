@@ -7,6 +7,7 @@
 
 services:
   postgres:
+    container_name: agentgate_postgres
     image: postgres:16
     environment:
       POSTGRES_USER: agentgate
@@ -24,6 +25,7 @@ services:
       start_period: 15s
 
   valkey:
+    container_name: agentgate_valkey
     image: valkey/valkey:7
     command: ["valkey-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD required}"]
     environment:
@@ -42,6 +44,7 @@ services:
       start_period: 15s
 
   gateway:
+    container_name: agentgate_gateway
     image: armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.6}
     command: ["agentgate", "serve", "--config", "/etc/agentgate/gateway.toml"]
     environment:
