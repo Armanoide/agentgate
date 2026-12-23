@@ -14,7 +14,7 @@ Templates live in [`prod/`](../../prod/README.md): 3 Docker services (`postgres`
 
 ## Steps
 
-1. **Signer binary** — extract from the pinned image (`docker run --rm --entrypoint cat armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.6} /usr/local/bin/agentgate-signer > /usr/local/bin/agentgate-signer`, `chmod 0755`) or build `cargo build --release --locked --bin agentgate-signer`.
+1. **Signer binary** — extract from the pinned image (`docker run --rm --entrypoint cat armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.7} /usr/local/bin/agentgate-signer > /usr/local/bin/agentgate-signer`, `chmod 0755`) or build `cargo build --release --locked --bin agentgate-signer`.
 2. **Signer host** — `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin agentgate-signer`; `install -d -m 0750 -o root -g agentgate-signer /etc/agentgate`; `install -m 0755 agentgate-signer /usr/local/bin/agentgate-signer`; install `/etc/agentgate/signer.toml` (`install -m 0640 -o root -g agentgate-signer`) with `socket_path = "/run/agentgate/signer.sock"`, `redis_addr = "127.0.0.1:6379"`, `redis_password` matching `REDIS_PASSWORD` in `.env`, `socket_group = "agentgate-signer"`, `key_path = "/etc/agentgate/signer_ed25519"`; install the key `0600` owned by `agentgate-signer`; install `prod/signer/agentgate-signer.service` to `/etc/systemd/system/`; `systemctl daemon-reload && systemctl enable --now agentgate-signer`.
 3. **Deploy directory** — copy `prod/` to `/home/norbert/docker/agentgate/prod`; copy `.env.example` → `.env` (secrets + optional `IMAGE_TAG`); create `prod/config/` files before `up`:
    - `gateway.toml` — `listen = "0.0.0.0:8443"` (published as `3022:8443`), `bao_addr = "https://10.0.10.6:3021"` (container-reachable mTLS listener) with `bao_client_cert = "/etc/agentgate/vault-client.crt"`, `bao_client_key = "/etc/agentgate/vault-client.key"`, `bao_ca_cert = "/etc/agentgate/client-ca.pem"`, `postgres_addr = "postgres:5432"` + `postgres_password` matching `POSTGRES_PASSWORD` in `.env`, `redis_addr = "valkey:6379"` + `redis_password` matching `REDIS_PASSWORD` in `.env`, `signer_socket = "/run/agentgate/signer.sock"`, `tls_cert`/`tls_key` optional (both or neither), `operator_token_file = "/etc/agentgate/operator.token"`, `[[agents]]`/`[[hosts]]`; ntfy alerts (optional): `ntfy_url = "https://notif.armanoide.net"`, `ntfy_topic = "agentgate"`, `ntfy_user`, `ntfy_password_file = "/etc/agentgate/ntfy.pass"`.
@@ -34,7 +34,7 @@ docker compose -f /home/norbert/docker/agentgate/prod/docker-compose.yaml ps
 systemctl status agentgate-signer agentgate-watchdog.timer
 ```
 
-`${IMAGE_TAG}` defaults to `v0.1.0-alpha.6` in `docker-compose.yaml`; override it in `prod/.env` and run compose from `prod/` (or pass `--env-file prod/.env`). Shell commands in the steps use the same default when `IMAGE_TAG` is unset.
+`${IMAGE_TAG}` defaults to `v0.1.0-alpha.7` in `docker-compose.yaml`; override it in `prod/.env` and run compose from `prod/` (or pass `--env-file prod/.env`). Shell commands in the steps use the same default when `IMAGE_TAG` is unset.
 
 ## Rollback
 

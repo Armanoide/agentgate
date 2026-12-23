@@ -45,7 +45,7 @@ services:
 
   gateway:
     container_name: agentgate_gateway
-    image: armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.6}
+    image: armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.7}
     command: ["agentgate", "serve", "--config", "/etc/agentgate/gateway.toml"]
     environment:
       TZ: ${TZ:-Europe/Paris}
