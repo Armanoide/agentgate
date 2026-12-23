@@ -1,0 +1,65 @@
+/* login screen — mockup verbatim */
+.login-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 22px;
+}
+
+.login-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.login-title {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.field {
+  margin-bottom: 14px;
+}
+
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+
+.field .hint {
+  display: block;
+  margin-top: 4px;
+}
+
+.err-box {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: var(--error);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 12px;
+  /* mockup relies on a universal margin reset — kill the UA top margin too */
+  margin: 0 0 14px;
+}
