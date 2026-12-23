@@ -24,7 +24,7 @@ echo "systemctl $*" >> "$STUB_LOG"
 case "$*" in
   *"NRestarts"*) echo "${SIGNER_RESTARTS:-0}" ;;
   *"is-active"*) echo "${SIGNER_ACTIVE:-active}"; [ "${SIGNER_ACTIVE:-active}" = active ] ;;
-  *" restart "*) exit "${REMEDIATE_EXIT:-0}" ;;
+  *" restart"*) exit "${REMEDIATE_EXIT:-0}" ;;
 esac
 EOF
 cat > "$stub/curl" <<'EOF'
@@ -36,9 +36,10 @@ esac
 [ "${HEALTH_OK:-0}" = 1 ]
 EOF
 chmod +x "$stub/docker" "$stub/systemctl" "$stub/curl"
-touch "$tmp/ntfy.netrc"
+touch "$tmp/ntfy.netrc" "$tmp/watchdog.env"
 
 export PATH="$stub:$PATH" STUB_LOG="$tmp/log" NTFY_NETRC="$tmp/ntfy.netrc" \
+  WATCHDOG_ENV_FILE="$tmp/watchdog.env" \
   DEPLOY_DIR="$tmp" COMPOSE_FILE="$tmp/docker-compose.yaml" STATE_FILE="$tmp/state" \
   NTFY_URL="https://notif.armanoide.net" NTFY_TOPIC=agentgate BACKOFF_SECS=300
 
@@ -49,7 +50,7 @@ check() {
 }
 run() { : > "$STUB_LOG"; "$WD"; }
 notified() { grep -q 'curl .*notif' "$STUB_LOG"; }
-remediated() { grep -qE 'docker .*up -d|systemctl .* restart ' "$STUB_LOG"; }
+remediated() { grep -qE 'docker .*up -d|systemctl .*restart ' "$STUB_LOG"; }
 not_notified() { ! notified; }
 not_remediated() { ! remediated; }
 alert_has() { grep -qF -- "$1" "$STUB_LOG"; }
@@ -90,7 +91,25 @@ check "failed remediation does not claim restarted" bash -c '! grep -qF "restart
 printf 'garbage\n' > "$STATE_FILE"
 HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
 check "malformed state does not alert" not_notified
-check "malformed state rewrites clean state" grep -qE '^[0-9]+ [0-9]+ [0-9]+' "$STATE_FILE"
+check "malformed state rewrites clean state" grep -qE '^[0-9]+\|[0-9]+\|[0-9]+\|' "$STATE_FILE"
+
+# 7. signer-only failure remediates the signer unit
+rm -f "$STATE_FILE"
+HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=failed GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "signer unhealthy alerts" notified
+check "signer unhealthy restarts signer unit" bash -c 'grep -qE "systemctl .*restart agentgate-signer" "$STUB_LOG"'
+check "signer unhealthy reports restarted signer" alert_has "restarted: signer "
+
+# 8. healthy run clears backoff so a relapse inside BACKOFF_SECS alerts again
+rm -f "$STATE_FILE"
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "relapse: first unhealthy alerts" notified
+HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "relapse: healthy run sends no alert" not_notified
+check "relapse: healthy run clears backoff state" grep -qE '^0\|0\|0\|$' "$STATE_FILE"
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "relapse: unhealthy after recovery alerts" notified
+check "relapse: unhealthy after recovery remediates" remediated
 
 echo "watchdog self-check: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

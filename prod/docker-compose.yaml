@@ -57,21 +57,6 @@ services:
       - ./config/vault-client.key:/etc/agentgate/vault-client.key:ro
       - ./config/client-ca.pem:/etc/agentgate/client-ca.pem:ro
       - ./config/operator.token:/etc/agentgate/operator.token:ro
-      - type: bind
-        source: ./config/ntfy.pass
-        target: /etc/agentgate/ntfy.pass
-        read_only: true
-        required: false
-      - type: bind
-        source: ./config/gateway.crt
-        target: /etc/agentgate/gateway.crt
-        read_only: true
-        required: false
-      - type: bind
-        source: ./config/gateway.key
-        target: /etc/agentgate/gateway.key
-        read_only: true
-        required: false
       # signer socket only — never the signer key/config dir.
       - ./run:/run/agentgate
     depends_on:

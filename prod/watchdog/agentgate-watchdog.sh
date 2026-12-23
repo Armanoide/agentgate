@@ -5,8 +5,9 @@
 set -euo pipefail
 
 # Optional overrides: KEY=value lines in /etc/agentgate/watchdog.env.
+: "${WATCHDOG_ENV_FILE:=/etc/agentgate/watchdog.env}"
 # shellcheck source=/dev/null
-[ -r /etc/agentgate/watchdog.env ] && . /etc/agentgate/watchdog.env
+[ -r "$WATCHDOG_ENV_FILE" ] && . "$WATCHDOG_ENV_FILE"
 
 : "${DEPLOY_DIR:=/home/norbert/docker/agentgate/prod}"
 : "${COMPOSE_FILE:=$DEPLOY_DIR/docker-compose.yaml}"
@@ -46,12 +47,12 @@ mkdir -p "$(dirname "$STATE_FILE")"
 read_counts
 prev_gw=$gw_restarts prev_signer=$signer_restarts last_attempt=0 last_sig=""
 if [ -e "$STATE_FILE" ]; then
-  read -r prev_gw prev_signer last_attempt last_sig < "$STATE_FILE" || true
+  IFS='|' read -r prev_gw prev_signer last_attempt last_sig < "$STATE_FILE" || true
 fi
-# Malformed or empty state falls back to zero counts / no prior attempt.
-[[ "$prev_gw" =~ ^[0-9]+$ ]] || prev_gw=0
-[[ "$prev_signer" =~ ^[0-9]+$ ]] || prev_signer=0
-[[ "$last_attempt" =~ ^[0-9]+$ ]] || last_attempt=0
+is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+is_uint "$prev_gw" || prev_gw=0
+is_uint "$prev_signer" || prev_signer=0
+is_uint "$last_attempt" || last_attempt=0
 
 signer_active=$(systemctl is-active agentgate-signer 2>/dev/null || true)
 gateway_ok=false
@@ -99,10 +100,13 @@ if [ "${#problems[@]}" -gt 0 ]; then
     last_attempt=$now
     last_sig="$gateway_ok $gw_running $signer_active $gw_restarts $signer_restarts"
   fi
+else
+  last_attempt=0
+  last_sig=""
 fi
 
 if [ "${#alerts[@]}" -gt 0 ]; then
   notify "$(hostname) ${alerts[*]}"
 fi
 
-printf '%s %s %s %s\n' "$gw_restarts" "$signer_restarts" "$last_attempt" "$last_sig" > "$STATE_FILE"
+printf '%s|%s|%s|%s\n' "$gw_restarts" "$signer_restarts" "$last_attempt" "$last_sig" > "$STATE_FILE"

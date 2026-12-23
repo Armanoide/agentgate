@@ -6,4 +6,4 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/agentgate-watchdog.sh
-TimeoutStartSec=60
+TimeoutStartSec=90
