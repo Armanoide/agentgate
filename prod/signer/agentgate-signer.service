@@ -1,0 +1,45 @@
+# AgentGate signer — host systemd unit on node2 (not a container).
+#
+# One-time provisioning:
+#   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin agentgate-signer
+#   install -m 0755 agentgate-signer /usr/local/bin/agentgate-signer
+#   install -d -m 0750 -o root -g agentgate-signer /etc/agentgate
+#   install -m 0640 -o root -g agentgate-signer signer.toml /etc/agentgate/signer.toml
+#   install -m 0600 -o agentgate-signer -g agentgate-signer signer_ed25519 /etc/agentgate/signer_ed25519
+#   # signer.toml: socket_group = "agentgate-signer", key_path = /etc/agentgate/signer_ed25519
+#   systemctl daemon-reload && systemctl enable --now agentgate-signer
+
+[Unit]
+Description=AgentGate signer (Unix socket, signs only with a valid grant)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=agentgate-signer
+Group=agentgate-signer
+ExecStart=/usr/local/bin/agentgate-signer /etc/agentgate/signer.toml
+Restart=always
+RestartSec=3
+RuntimeDirectory=agentgate
+RuntimeDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/run/agentgate
+
+[Install]
+WantedBy=multi-user.target

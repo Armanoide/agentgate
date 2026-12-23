@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the AgentGate watchdog every 30s
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

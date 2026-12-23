@@ -1,0 +1,90 @@
+# AgentGate production stack on node2. The signer is NOT a container: it runs
+# as the host systemd unit prod/signer/agentgate-signer.service and shares the
+# socket dir through ./run -> /run/agentgate (created during provisioning).
+# External: OpenBao on node2, Traefik on the NAS (routes to node2.home:3022).
+#
+# Real files live in ./config, ./data, ./run and .env — all gitignored.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: agentgate
+      POSTGRES_DB: agentgate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    networks: [agentgate]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentgate -d agentgate"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  valkey:
+    image: valkey/valkey:7
+    command: ["valkey-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD required}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ./data/valkey:/data
+    networks: [agentgate]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  gateway:
+    image: armanoide/agentgate:${IMAGE_TAG:-v0.1.0-alpha.6}
+    command: ["agentgate", "serve", "--config", "/etc/agentgate/gateway.toml"]
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      - "3022:8443"
+    volumes:
+      - ./config/gateway.toml:/etc/agentgate/gateway.toml:ro
+      - ./config/vault-client.crt:/etc/agentgate/vault-client.crt:ro
+      - ./config/vault-client.key:/etc/agentgate/vault-client.key:ro
+      - ./config/client-ca.pem:/etc/agentgate/client-ca.pem:ro
+      - ./config/operator.token:/etc/agentgate/operator.token:ro
+      - type: bind
+        source: ./config/ntfy.pass
+        target: /etc/agentgate/ntfy.pass
+        read_only: true
+        required: false
+      - type: bind
+        source: ./config/gateway.crt
+        target: /etc/agentgate/gateway.crt
+        read_only: true
+        required: false
+      - type: bind
+        source: ./config/gateway.key
+        target: /etc/agentgate/gateway.key
+        read_only: true
+        required: false
+      # signer socket only — never the signer key/config dir.
+      - ./run:/run/agentgate
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks: [agentgate]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -kfsS https://127.0.0.1:8443/healthz || curl -fsS http://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  agentgate:
+    driver: bridge

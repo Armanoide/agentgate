@@ -1,0 +1,5 @@
+# Real deployment files on node2 — never commit.
+data
+.env
+run
+config
