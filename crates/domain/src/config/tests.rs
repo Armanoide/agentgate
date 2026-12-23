@@ -272,3 +272,32 @@ fn url_helpers_encode_password_and_keep_credential_free_forms() {
         "redis://:plain_AZ-09~@10.0.10.5:6379"
     );
 }
+
+#[test]
+fn postgres_url_roundtrips_encoded_password() {
+    let url = postgres_url("10.0.10.5:5432", Some("p@ss:w/rd"));
+    let cfg: tokio_postgres::Config = url.parse().expect("encoded URL must parse");
+    assert_eq!(cfg.get_password(), Some(b"p@ss:w/rd".as_slice()));
+}
+
+#[test]
+fn debug_redacts_store_passwords() {
+    let cfg = GatewayConfig::from_toml(&format!(
+        "{MINIMAL}\npostgres_password = \"pg-secret\"\nredis_password = \"redis-secret\"\n"
+    ))
+    .expect("password keys must parse");
+    let dbg = format!("{cfg:?}");
+    assert!(
+        dbg.contains("postgres_password: Some(\"<redacted>\")"),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains("redis_password: Some(\"<redacted>\")"),
+        "{dbg}"
+    );
+    assert!(
+        !dbg.contains("pg-secret") && !dbg.contains("redis-secret"),
+        "{dbg}"
+    );
+    assert!(dbg.contains("listen: \"127.0.0.1:8443\""), "{dbg}");
+}

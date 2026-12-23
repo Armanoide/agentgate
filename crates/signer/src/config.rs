@@ -3,10 +3,11 @@
 use domain::config::parse_host_port;
 use domain::error::CoreError;
 use serde::Deserialize;
+use std::fmt;
 use std::path::PathBuf;
 
 /// Signer configuration — the minimal surface: socket, Redis, key.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct SignerConfig {
     pub socket_path: PathBuf,
     /// Bare host:port (like the gateway's redis_addr) — scheme added here.
@@ -19,6 +20,19 @@ pub struct SignerConfig {
     /// Group the socket is granted to (mode 0660). Absent → 0600 (owner only).
     #[serde(default)]
     pub socket_group: Option<String>,
+}
+
+impl fmt::Debug for SignerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = self.redis_password.as_ref().map(|_| "<redacted>");
+        f.debug_struct("SignerConfig")
+            .field("socket_path", &self.socket_path)
+            .field("redis_addr", &self.redis_addr)
+            .field("redis_password", &redacted)
+            .field("key_path", &self.key_path)
+            .field("socket_group", &self.socket_group)
+            .finish()
+    }
 }
 
 impl SignerConfig {
@@ -72,5 +86,23 @@ mod tests {
         )
         .expect("absent key defaults to None");
         assert!(cfg.redis_password.is_none());
+    }
+
+    #[test]
+    fn redis_password_produces_encoded_redis_url_and_is_redacted_in_debug() {
+        let cfg = SignerConfig::from_toml(
+            "socket_path = \"/s\"\nredis_addr = \"127.0.0.1:6379\"\nkey_path = \"/k\"\nredis_password = \"p@ss:w/rd\"\n",
+        )
+        .expect("password key must parse");
+        assert_eq!(
+            domain::config::redis_url(&cfg.redis_addr, cfg.redis_password.as_deref()),
+            "redis://:p%40ss%3Aw%2Frd@127.0.0.1:6379"
+        );
+        let dbg = format!("{cfg:?}");
+        assert!(
+            dbg.contains("redis_password: Some(\"<redacted>\")"),
+            "{dbg}"
+        );
+        assert!(!dbg.contains("p@ss"), "{dbg}");
     }
 }

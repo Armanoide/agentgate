@@ -7,9 +7,9 @@ Reference for the file read by `agentgate serve`. Example: [`config/gateway.exam
 - `listen` — `host:port`, parsed as a socket address at boot.
 - `bao_addr` — OpenBao URL (e.g. `https://127.0.0.1:8200`).
 - `postgres_addr` — Postgres 16 journal, `host:port`.
-- `postgres_password` — optional; absent = trust auth (sandbox shape). Percent-encoded in the connection URL.
+- `postgres_password` — optional; absent = trust auth (sandbox shape). The binary percent-encodes the password when building the connection URL.
 - `redis_addr` — Redis `host:port` for grants and approval requests.
-- `redis_password` — optional; absent = no AUTH. Percent-encoded in the connection URL.
+- `redis_password` — optional; absent = no AUTH. The binary percent-encodes the password when building the connection URL.
 - `signer_socket` — path to the `agentgate-signer` Unix socket.
 - `tls_cert` / `tls_key` — optional paths: both set serves TLS; both absent serves plain HTTP (trusted LAN only); exactly one aborts the boot.
 

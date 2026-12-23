@@ -6,6 +6,7 @@ use crate::error::CoreError;
 use crate::grant::DEFAULT_GRANT_TTL;
 use crate::request::{REQUEST_TTL, SAFETY_TTL_SECS};
 use serde::Deserialize;
+use std::fmt;
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -58,7 +59,7 @@ pub fn redis_url(addr: &str, password: Option<&str>) -> String {
 }
 
 /// Full gateway configuration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
     /// Agent-facing API listen address (TLS).
@@ -150,6 +151,43 @@ pub struct GatewayConfig {
     /// Operator identity journaled as `decided_by` on `/api/decision`.
     #[serde(default = "default_operator_name")]
     pub operator_name: String,
+}
+
+impl fmt::Debug for GatewayConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |p: &Option<String>| p.as_ref().map(|_| "<redacted>");
+        f.debug_struct("GatewayConfig")
+            .field("listen", &self.listen)
+            .field("bao_addr", &self.bao_addr)
+            .field("postgres_addr", &self.postgres_addr)
+            .field("postgres_password", &redacted(&self.postgres_password))
+            .field("redis_addr", &self.redis_addr)
+            .field("redis_password", &redacted(&self.redis_password))
+            .field("signer_socket", &self.signer_socket)
+            .field("creds_provider", &self.creds_provider)
+            .field("ssh_cert_ttl_secs", &self.ssh_cert_ttl_secs)
+            .field("grant_ttl_secs", &self.grant_ttl_secs)
+            .field("request_ttl_secs", &self.request_ttl_secs)
+            .field("bao_ssh_sign_role", &self.bao_ssh_sign_role)
+            .field("bao_client_cert", &self.bao_client_cert)
+            .field("bao_client_key", &self.bao_client_key)
+            .field("bao_ca_cert", &self.bao_ca_cert)
+            .field("blacklist", &self.blacklist)
+            .field("enforce_allowed_families", &self.enforce_allowed_families)
+            .field("agents", &self.agents)
+            .field("hosts", &self.hosts)
+            .field("tls_cert", &self.tls_cert)
+            .field("tls_key", &self.tls_key)
+            .field("jobs_interval_secs", &self.jobs_interval_secs)
+            .field("chain_state_file", &self.chain_state_file)
+            .field("ntfy_url", &self.ntfy_url)
+            .field("ntfy_topic", &self.ntfy_topic)
+            .field("ntfy_user", &self.ntfy_user)
+            .field("ntfy_password_file", &self.ntfy_password_file)
+            .field("operator_token_file", &self.operator_token_file)
+            .field("operator_name", &self.operator_name)
+            .finish()
+    }
 }
 
 fn default_ssh_cert_ttl_secs() -> u64 {

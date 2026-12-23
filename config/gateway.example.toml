@@ -9,7 +9,9 @@ tls_cert = "/etc/agentgate/gateway.crt"
 tls_key = "/etc/agentgate/gateway.key"
 bao_addr = "https://127.0.0.1:8200"
 postgres_addr = "127.0.0.1:5432"
+# postgres_password = ""
 redis_addr = "127.0.0.1:6379"
+# redis_password = ""
 signer_socket = "/run/agentgate/signer.sock"
 
 # CredsProvider backend, one line: openbao | local | bitwarden | infisical
