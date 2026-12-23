@@ -74,6 +74,7 @@ async fn ldanger_full_cycle_through_the_real_stack() {
     let (status, json) = post_command(&state, &body, &signature).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["statut"], "executed", "{json}");
+    // alpine sshd has no docker: sortie is the real non-empty output, not exit 0
     assert!(
         json["sortie"]
             .as_str()
@@ -82,7 +83,7 @@ async fn ldanger_full_cycle_through_the_real_stack() {
     );
 
     // Postgres: the pending + executed rows. Honest check — the gateway writes
-    // decision_id = NULL on every command row (api.rs append_record hardcodes it),
+    // decision_id = NULL on every command row (command flow append_record hardcodes it),
     // so an executed row can never carry the auto_grant decision's id — the FK
     // exists but nothing links it. What is asserted is the honest fact: both rows
     // land in the journal, and a matching auto_grant decision row does too.

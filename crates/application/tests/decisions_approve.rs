@@ -1,6 +1,5 @@
-//! The approve/deny flows against the in-memory adapters — moved with the
-//! flows out of the engine. They live here, in `application/tests/`, against the
-//! `memory` dev-dependency: there is no `application → memory → application`
+//! The approve flow against the in-memory adapters, in `application/tests/`
+//! against the `memory` dev-dependency: no `application → memory → application`
 //! cycle to work around, the trait objects unify fine in this crate.
 
 mod harness;

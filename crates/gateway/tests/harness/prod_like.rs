@@ -1,25 +1,7 @@
-//! Prod-like composition test against throwaway sandboxes on the dind test
-//! daemon: one in-process gateway stack (real router + real adapters — the
-//! router, OpenBao creds flow, SSH target, signer over a Unix socket, Redis
-//! grant/approval stores, Postgres log store) driven by signed requests from
-//! a freshly generated keypair. The sshd trusts exactly the OpenBao SSH CA
-//! extracted from the real vault — the same shape prod uses: the vault signs
-//! a short-lived cert for user `agent`, and the sshd trusts the vault's CA
-//! as TrustedUserCAKeys.
-//!
-//! Ignored by default; run with `cargo test -- --include-ignored` (needs Docker).
-//!
-//! Not covered here (honesty):
-//! - Full hash-chain re-verification is covered by logs_postgres_store.rs and
-//!   logs_postgres_chain.rs; this file only proves linkage shape (prev_hash links,
-//!   genesis, non-empty hashes), not a full re-verify.
-//! - AC2's executed row carries decision_id=NULL by design (api.rs hardcodes
-//!   it) — both rows + an auto_grant decision row are asserted. Do NOT fabricate
-//!   the linkage.
-//! - The LDanger command `docker restart nginx` runs against an alpine sshd with no
-//!   docker: sortie is the real (non-empty) output, not exit 0.
-//! - The signer is wired for both tests; only AC2 calls it (LSafe never touches
-//!   the signer by design — the whole point of AC1).
+//! Prod-like composition harness: boots throwaway sandboxes on the dind test
+//! daemon (OpenBao mTLS + SSH CA role, sshd trusting the vault's CA as
+//! TrustedUserCAKeys, Redis, Postgres) plus the signer on a Unix socket, and
+//! wires the real gateway router and adapters over them.
 
 use super::send;
 use axum::http::{Method, StatusCode};
@@ -52,8 +34,9 @@ pub(crate) fn now_secs() -> u64 {
         .as_secs()
 }
 
-/// The two tests boot their own stacks; serialize so both stay within the
-/// single port ranges (ssh 18500-18504, pg 18400-18404, redis 18300-18304,
+/// Serializes boots within this test binary; each binary has its own static,
+/// and CI runs binaries sequentially (`--test-threads=1`) so they stay within
+/// the single port ranges (ssh 18500-18504, pg 18400-18404, redis 18300-18304,
 /// openbao 18200-18204).
 pub(crate) static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

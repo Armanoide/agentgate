@@ -1,7 +1,6 @@
-//! Acceptance checks for the authorization policy, driven from outside the
-//! crate through the public API (`GatewayConfig::from_toml` + `evaluate`)
-//! exactly as the gateway will call them. Pure, table-driven, deterministic —
-//! no services, no clock.
+//! Harness for the authorization policy tests: configs and policy checks built
+//! through the public API (`GatewayConfig::from_toml` + `PolicyCheck`), plus
+//! the shared family tables.
 
 use domain::config::GatewayConfig;
 use domain::model::Level;

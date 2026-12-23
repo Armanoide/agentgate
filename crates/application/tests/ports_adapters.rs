@@ -1,5 +1,3 @@
-//! One test per port trait, run against its in-memory adapter.
-
 use application::ports::{CredsProvider, SignerClient, TargetExecutor};
 use domain::model::{Command, SignatureRequest};
 use memory::{MemoryCredsProvider, MemorySignerClient, MemoryTargetExecutor};

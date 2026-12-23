@@ -1,6 +1,6 @@
-//! Integration test against a throwaway OpenBao sandbox on the dind test daemon
-//! (mTLS listener, sign-only policy, SSH CA role — same shape as prod).
-//! Ignored by default; run with `cargo test -- --include-ignored` (needs Docker).
+//! OpenBao sandbox harness on the dind test daemon: mTLS listener, sign-only
+//! policy, SSH CA role — same shape as prod. Boots and tears down the sandbox,
+//! builds a config against it, and exposes raw mTLS client helpers.
 
 use domain::config::GatewayConfig;
 use std::path::{Path, PathBuf};

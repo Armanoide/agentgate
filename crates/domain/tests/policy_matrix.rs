@@ -1,3 +1,6 @@
+//! Policy acceptance checks, driven from outside the crate through the public
+//! API as the gateway calls it. No services, no clock.
+
 mod harness;
 use domain::model::Level;
 use domain::policy::{Decision, PolicyCheck, Refusal};
