@@ -1,17 +1,12 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 import { api, jsonPost } from "../../../lib/api";
-import { formatDateTime } from "../../../lib/format";
 import { useSession } from "../../auth/stores/session";
 import { useQueue } from "../../queue/stores/queue";
-import StatusDashboard from "../../status/components/StatusDashboard";
-import { POLL_INTERVALS, usePreferences } from "../stores/preferences";
-import type { SortDefault, Theme, TimeFormat } from "../stores/preferences";
-
-const SORT_LABELS: Record<SortDefault, string> = {
-  danger: "Risk first",
-  age: "Oldest first",
-  expiry: "Expiring soonest",
-};
+import { usePreferences } from "../stores/preferences";
+import AccountSection from "./AccountSection";
+import AppearanceSection from "./AppearanceSection";
+import BackendSection from "./BackendSection";
+import QueueSection from "./QueueSection";
 
 const SECTIONS = [
   ["appearance", "Appearance"],
@@ -96,6 +91,13 @@ export default function SettingsPanel() {
     setLogoutBusy(false);
   };
 
+  const editCurrentPassword = () => {
+    if (invalidCurrent) {
+      setInvalidCurrent(false);
+      setPasswordError("");
+    }
+  };
+
   return (
     <section className="panel" aria-label="Settings">
       <div className="panel-head">
@@ -118,302 +120,46 @@ export default function SettingsPanel() {
 
         <div className="settings-content">
           {section === "appearance" && (
-            <div className="settings-grid">
-              <h3 className="settings-subheading">Appearance</h3>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-theme" className="s-name">Theme</label>
-                  <div className="s-hint">System, light or dark surface</div>
-                </div>
-                <select
-                  id="pref-theme"
-                  value={theme}
-                  onChange={(e) => setPref({ theme: e.target.value as Theme })}
-                >
-                  <option value="system">System</option>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-time-format" className="s-name">Time format</label>
-                  <div className="s-hint">System clock, 12 h or 24 h</div>
-                </div>
-                <select
-                  id="pref-time-format"
-                  value={timeFormat}
-                  onChange={(e) => setPref({ timeFormat: e.target.value as TimeFormat })}
-                >
-                  <option value="system">System</option>
-                  <option value="12h">12 h</option>
-                  <option value="24h">24 h</option>
-                </select>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-full-command" className="s-name">Show full command (wrap)</label>
-                  <div className="s-hint">Wrap long commands instead of ellipsis</div>
-                </div>
-                <span className="switch">
-                  <input
-                    id="pref-full-command"
-                    type="checkbox"
-                    role="switch"
-                    className="switch-input"
-                    checked={showFullCommand}
-                    onChange={(e) => setPref({ showFullCommand: e.target.checked })}
-                  />
-                  <span className="switch-track" aria-hidden="true" />
-                </span>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <span className="s-name">Reset all preferences</span>
-                  <div className="s-hint" id="pref-reset-hint">
-                    Clears every local setting on this browser, values return to default
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={resetPreferences}
-                  aria-describedby="pref-reset-hint"
-                >
-                  Reset all preferences
-                </button>
-              </div>
-            </div>
+            <AppearanceSection
+              theme={theme}
+              timeFormat={timeFormat}
+              showFullCommand={showFullCommand}
+              setPref={setPref}
+              resetPreferences={resetPreferences}
+            />
           )}
 
           {section === "queue" && (
-            <div className="settings-grid">
-              <h3 className="settings-subheading">Queue</h3>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-poll" className="s-name">Fallback poll interval</label>
-                  <div className="s-hint">Used only if the stream drops</div>
-                </div>
-                <select
-                  id="pref-poll"
-                  value={pollInterval}
-                  onChange={(e) => setPref({ pollInterval: Number(e.target.value) })}
-                >
-                  {POLL_INTERVALS.map((s) => (
-                    <option key={s} value={s}>{s} s</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-notify" className="s-name">Notify new pending (background tab)</label>
-                  <div className="s-hint">Native browser notification — requires Chrome/Safari permission</div>
-                </div>
-                <span className="switch">
-                  <input
-                    id="pref-notify"
-                    type="checkbox"
-                    role="switch"
-                    className="switch-input"
-                    checked={notifyNewPending}
-                    onChange={async (e) => {
-                      // permission is requested on the user gesture only — never at mount
-                      if (e.target.checked) {
-                        if (typeof Notification === "undefined") {
-                          setPref({ notifyNewPending: false });
-                          return;
-                        }
-                        const perm = await Notification.requestPermission();
-                        setPref({ notifyNewPending: perm === "granted" });
-                      } else {
-                        setPref({ notifyNewPending: false });
-                      }
-                    }}
-                  />
-                  <span className="switch-track" aria-hidden="true" />
-                </span>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-sort" className="s-name">Queue sort</label>
-                  <div className="s-hint">Order of the approval queue</div>
-                </div>
-                <select
-                  id="pref-sort"
-                  value={sortDefault}
-                  onChange={(e) => setPref({ sortDefault: e.target.value as SortDefault })}
-                >
-                  {(Object.entries(SORT_LABELS) as [SortDefault, string][]).map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-banner" className="s-name">Announce new pending requests</label>
-                  <div className="s-hint">Banner on the queue panel</div>
-                </div>
-                <span className="switch">
-                  <input
-                    id="pref-banner"
-                    type="checkbox"
-                    role="switch"
-                    className="switch-input"
-                    checked={newPendingBanner}
-                    onChange={(e) => setPref({ newPendingBanner: e.target.checked })}
-                  />
-                  <span className="switch-track" aria-hidden="true" />
-                </span>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-session" className="s-name">Show session info</label>
-                  <div className="s-hint">Operator name in the header</div>
-                </div>
-                <span className="switch">
-                  <input
-                    id="pref-session"
-                    type="checkbox"
-                    role="switch"
-                    className="switch-input"
-                    checked={showSessionInfo}
-                    onChange={(e) => setPref({ showSessionInfo: e.target.checked })}
-                  />
-                  <span className="switch-track" aria-hidden="true" />
-                </span>
-              </div>
-
-              <div className="s-row">
-                <div>
-                  <label htmlFor="pref-debug" className="s-name">Show raw payload details</label>
-                  <div className="s-hint">Request id and extras on queue rows</div>
-                </div>
-                <span className="switch">
-                  <input
-                    id="pref-debug"
-                    type="checkbox"
-                    role="switch"
-                    className="switch-input"
-                    checked={showDebugInfo}
-                    onChange={(e) => setPref({ showDebugInfo: e.target.checked })}
-                  />
-                  <span className="switch-track" aria-hidden="true" />
-                </span>
-              </div>
-            </div>
+            <QueueSection
+              pollInterval={pollInterval}
+              notifyNewPending={notifyNewPending}
+              sortDefault={sortDefault}
+              newPendingBanner={newPendingBanner}
+              showSessionInfo={showSessionInfo}
+              showDebugInfo={showDebugInfo}
+              setPref={setPref}
+            />
           )}
 
           {section === "account" && (
-            <div className="settings-grid">
-              <h3 className="settings-subheading">Account</h3>
-
-              <div className="inspector">
-                <div className="inspector-row">
-                  <span>Operator</span>
-                  <code>{username}</code>
-                </div>
-                <div className="inspector-row">
-                  <span>Sessions</span>
-                  <code>{sessions.length}</code>
-                </div>
-                {sessions.map((s, i) => (
-                  <div className="inspector-row" key={`${s.created_at}-${i}`}>
-                    <span>{s.created_at === 0 ? "Unknown" : formatDateTime(s.created_at, timeFormat)}</span>
-                    <code>{s.current ? "current" : "other"}</code>
-                  </div>
-                ))}
-              </div>
-
-              <form className="account-form" aria-labelledby="account-password-title" onSubmit={changePassword}>
-                <h4 id="account-password-title" className="s-name">Change password</h4>
-                {/* live region stays mounted: a region that is shown rather than changed is not announced reliably */}
-                <p role="status" className={passwordError ? "err-box" : passwordStatus ? "info-box" : undefined}>
-                  {passwordError || passwordStatus}
-                </p>
-                <div className="field">
-                  <label htmlFor="account-current-password">Current password</label>
-                  <input
-                    id="account-current-password"
-                    name="current_password"
-                    type="password"
-                    autoComplete="current-password"
-                    aria-invalid={invalidCurrent ? true : undefined}
-                    onChange={() => {
-                      if (invalidCurrent) {
-                        setInvalidCurrent(false);
-                        setPasswordError("");
-                      }
-                    }}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="account-new-password">New password</label>
-                  <input
-                    id="account-new-password"
-                    name="new_password"
-                    type="password"
-                    autoComplete="new-password"
-                    aria-describedby="account-new-password-hint"
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-                  <span id="account-new-password-hint" className="hint">
-                    Eight or more characters.
-                  </span>
-                </div>
-                <button type="submit" className="btn btn-primary" disabled={passwordBusy}>
-                  Change password
-                </button>
-              </form>
-
-              <div className="s-row">
-                <div>
-                  <span className="s-name">Log out all sessions</span>
-                  <div className="s-hint">Revokes every console session, including this one</div>
-                </div>
-                <button type="button" className="btn btn-danger" onClick={logoutAll} disabled={logoutBusy}>
-                  Log out all
-                </button>
-              </div>
-              <p role="status" className={logoutError ? "err-box" : undefined}>
-                {logoutError}
-              </p>
-            </div>
+            <AccountSection
+              username={username}
+              sessions={sessions}
+              timeFormat={timeFormat}
+              passwordError={passwordError}
+              passwordStatus={passwordStatus}
+              passwordBusy={passwordBusy}
+              invalidCurrent={invalidCurrent}
+              logoutError={logoutError}
+              logoutBusy={logoutBusy}
+              onChangePassword={changePassword}
+              onLogoutAll={logoutAll}
+              onEditCurrentPassword={editCurrentPassword}
+            />
           )}
 
           {section === "backend" && (
-            <div className="settings-grid">
-              <h3 className="settings-subheading">Backend</h3>
-
-              <div className="inspector">
-                <div className="inspector-row">
-                  <span>API</span>
-                  <code>/api/console</code>
-                </div>
-                <div className="inspector-row">
-                  <span>Build</span>
-                  <code>{__BUILD_COMMIT__}</code>
-                </div>
-                <div className="inspector-row">
-                  <span>Transport</span>
-                  <code>{transport.toUpperCase()}</code>
-                </div>
-                <p className="hint">read-only — not editable</p>
-              </div>
-
-              <StatusDashboard />
-            </div>
+            <BackendSection transport={transport} />
           )}
         </div>
       </div>
