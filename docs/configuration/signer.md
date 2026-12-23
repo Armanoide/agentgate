@@ -1,39 +1,16 @@
 # Signer configuration (`signer.toml`)
 
-Reference for the file read by `agentgate-signer`. The tracked, commented example is [`config/signer.example.toml`](../../config/signer.example.toml).
+Reference for the file read by `agentgate-signer`. Example: [`config/signer.example.toml`](../../config/signer.example.toml).
 
-The signer is the enforcement point: it runs under a **dedicated Unix user**, serves a local socket only, and has one function — signing commands backed by a valid grant in Redis. No TLS, no HTTP, no SSH; the only network it touches is Redis.
+Invocation: `agentgate-signer <config.toml>`, else `$AGENTGATE_CONFIG`; with neither it prints usage and exits 2. The signer runs under a dedicated Unix user, serves a Unix socket only, and touches only Redis on the network.
 
-**Invocation:** `agentgate-signer <config.toml>` — the config path is the first argument; if absent, `$AGENTGATE_CONFIG` is used. With neither, it prints usage and exits 2.
+| Key | Required | Validation / behavior |
+|---|---|---|
+| `socket_path` | yes | Unix socket to serve; non-empty. A stale socket is removed at boot; an unbindable parent fails boot. |
+| `redis_addr` | yes | Bare `host:port` (no `redis://`); port must parse as u16. Read-only `PTTL` + `GET` on grant keys, fresh connection per request. |
+| `key_path` | yes | OpenSSH Ed25519 signing key, mode `0600` or stricter; any group/other bit refuses boot. |
+| `socket_group` | no | Shared group for mode `0660`; absent = `0600` owner-only. Unknown group refuses boot. |
 
-## Keys
+Boot loads and checks the key before binding the socket. Only the socket path is logged.
 
-| Key | Type | Required | Validation / behavior |
-|---|---|---|---|
-| `socket_path` | path | yes | Unix socket the signer serves. Must be non-empty. A stale socket file is removed at boot; a parent directory that cannot be bound fails the boot. |
-| `redis_addr` | string `host:port` | yes | **Bare `host:port`** (same shape as the gateway's `redis_addr`) — the `redis://` scheme is added by the signer. The port must parse as a u16 or the config is refused. Read-only use: `PTTL` + `GET` on grant keys, fresh connection per request. |
-| `key_path` | path | yes | Ed25519 signing key, OpenSSH format. **Mode 0600 or stricter — the signer refuses to boot if any group/other permission bit is set** (read or write). Non-Ed25519 keys are refused. |
-| `socket_group` | string | no (absent) | Group the socket is granted to, mode `0660`. Use when the signer and the gateway run under different Unix users and connect through a shared group. Absent → socket mode `0600`, owner only (correct when they share a user). An unknown group name refuses the boot. |
-
-## Example
-
-```toml
-socket_path = "/run/agentgate/signer.sock"
-redis_addr  = "127.0.0.1:6379"
-key_path    = "/etc/agentgate/signer_ed25519"
-# socket_group = "agentgate"
-```
-
-## Boot order (fail-closed)
-
-The key is loaded and checked **before** the socket is bound — a bad or group-readable key file never produces a live signer. The socket is created owner-only (umask applied around the bind), then widened to `0660` + group if configured. Nothing but the socket path is ever logged; request content on the socket is never logged.
-
-## Socket protocol
-
-One JSON request per connection, newline-terminated, 64 KiB cap:
-
-```json
-{"agent":"agent1","family":"docker restart","target_host":"host1","host_key":"ssh-ed25519 AAAA... host1","command_raw":"docker restart nginx"}
-```
-
-The signer re-checks the grant in Redis and answers either `{"signature":"<base64>"}` (raw 64-byte Ed25519 over the canonical versioned payload) or `{"error":"..."}`. Fields containing newlines are refused — the line-delimited contract must never be ambiguous.
+Protocol: one newline-terminated JSON line per connection (64 KiB cap), fields `agent`, `family`, `target_host`, `host_key`, `command_raw`. The signer re-checks the grant in Redis and answers `{"signature":"<base64>"}` (raw 64-byte Ed25519 over the canonical versioned payload) or `{"error":"..."}`. Newlines in fields are refused.

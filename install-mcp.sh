@@ -34,4 +34,4 @@ cargo install --path . --locked
 
 echo "✓ agentgate-mcp installed"
 echo "→ make sure ~/.cargo/bin is on PATH (export PATH=\"\$HOME/.cargo/bin:\$PATH\")"
-echo "→ enroll it in your global opencode config (~/.config/opencode/opencode.json) — see docs/guide/quickstart.md (MCP approval surface)"
+echo "→ enroll it in your global opencode config (~/.config/opencode/opencode.json) — see docs/guide/getting-started.md (MCP approval surface)"
