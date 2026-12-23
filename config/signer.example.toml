@@ -5,7 +5,7 @@
 
 socket_path = "/run/agentgate/signer.sock"
 redis_addr = "127.0.0.1:6379"
-# redis_password = ""
+# redis_password = "<password>"  # absent = no AUTH
 # Owner-only readable (mode 0600) — the signer refuses to boot if group or
 # other can read the key (any group/other permission bit at all). Ed25519,
 # OpenSSH format.
