@@ -50,7 +50,8 @@ services:
     environment:
       TZ: ${TZ:-Europe/Paris}
     ports:
-      - "3022:8443"
+      # node2 LAN IP only; firewall restricts 3022 to the NAS and node2 itself
+      - "10.0.10.6:3022:8443"
     volumes:
       - ./config/gateway.toml:/etc/agentgate/gateway.toml:ro
       - ./config/vault-client.crt:/etc/agentgate/vault-client.crt:ro
@@ -76,3 +77,6 @@ services:
 networks:
   agentgate:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.200.0.0/24

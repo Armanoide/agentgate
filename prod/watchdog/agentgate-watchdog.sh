@@ -19,17 +19,18 @@ set -euo pipefail
 
 gateway_cid() { docker compose -f "$COMPOSE_FILE" ps -q gateway 2>/dev/null | head -n1 || true; }
 gateway_health() {
-  curl -kfsS --max-time 10 https://127.0.0.1:3022/healthz >/dev/null 2>&1 \
-    || curl -fsS --max-time 10 http://127.0.0.1:3022/healthz >/dev/null 2>&1
+  curl -kfsS --max-time 10 https://10.0.10.6:3022/healthz >/dev/null 2>&1 \
+    || curl -fsS --max-time 10 http://10.0.10.6:3022/healthz >/dev/null 2>&1
 }
 
 notify() {
   if [ ! -r "$NTFY_NETRC" ]; then
     echo "watchdog: ntfy netrc unreadable: $NTFY_NETRC" >&2
-    return 0
+    return 1
   fi
   curl -fsS --max-time 15 --netrc-file "$NTFY_NETRC" -H "Title: agentgate-watchdog" \
-    -d "$1" "$NTFY_URL/$NTFY_TOPIC" >/dev/null || echo "watchdog: ntfy send failed" >&2
+    -d "$1" "$NTFY_URL/$NTFY_TOPIC" >/dev/null \
+    || { echo "watchdog: ntfy send failed" >&2; return 1; }
 }
 
 read_counts() {
@@ -105,8 +106,15 @@ else
   last_sig=""
 fi
 
+alert_failed=0
 if [ "${#alerts[@]}" -gt 0 ]; then
-  notify "$(hostname) ${alerts[*]}"
+  notify "$(hostname) ${alerts[*]}" || alert_failed=1
 fi
 
-printf '%s|%s|%s|%s\n' "$gw_restarts" "$signer_restarts" "$last_attempt" "$last_sig" > "$STATE_FILE"
+if [ "$alert_failed" -eq 0 ]; then
+  printf '%s|%s|%s|%s\n' "$gw_restarts" "$signer_restarts" "$last_attempt" "$last_sig" > "$STATE_FILE"
+else
+  # keep previous restart counts so pending alerts retry, but save unhealthy backoff
+  printf '%s|%s|%s|%s\n' "$prev_gw" "$prev_signer" "$last_attempt" "$last_sig" > "$STATE_FILE"
+  exit 1
+fi

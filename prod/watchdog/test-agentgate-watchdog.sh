@@ -31,7 +31,7 @@ cat > "$stub/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "curl $*" >> "$STUB_LOG"
 case "$*" in
-  *notif*) exit 0 ;;
+  *notif*) exit "${NTFY_EXIT:-0}" ;;
 esac
 [ "${HEALTH_OK:-0}" = 1 ]
 EOF
@@ -110,6 +110,35 @@ check "relapse: healthy run clears backoff state" grep -qE '^0\|0\|0\|$' "$STATE
 HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
 check "relapse: unhealthy after recovery alerts" notified
 check "relapse: unhealthy after recovery remediates" remediated
+
+# 9. missing ntfy netrc fails loudly instead of silently returning 0
+printf '0|0|0|\n' > "$STATE_FILE"
+: > "$STUB_LOG"
+if HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=2 SIGNER_RESTARTS=0 \
+   NTFY_NETRC="$tmp/missing.netrc" "$WD" 2>"$tmp/netrc.err"; then rc=0; else rc=$?; fi
+check "missing netrc exits non-zero" test "$rc" -ne 0
+check "missing netrc reports on stderr" grep -qF "ntfy netrc unreadable" "$tmp/netrc.err"
+check "missing netrc sends no alert" not_notified
+check "missing netrc leaves state for retry" grep -qFx '0|0|0|' "$STATE_FILE"
+
+# 10. ntfy send failure exits non-zero and leaves state untouched for retry
+printf '0|0|0|\n' > "$STATE_FILE"
+: > "$STUB_LOG"
+if HEALTH_OK=1 GW_RUNNING=true SIGNER_ACTIVE=active GW_RESTARTS=2 SIGNER_RESTARTS=0 \
+   NTFY_EXIT=1 "$WD" 2>"$tmp/send.err"; then rc=0; else rc=$?; fi
+check "ntfy send failure exits non-zero" test "$rc" -ne 0
+check "ntfy send failure reports on stderr" grep -qF "ntfy send failed" "$tmp/send.err"
+check "ntfy send failure leaves state for retry" grep -qFx '0|0|0|' "$STATE_FILE"
+
+# 11. alert failure on unhealthy run preserves backoff and retries alert
+rm -f "$STATE_FILE"
+if HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 \
+   NTFY_EXIT=1 "$WD" 2>"$tmp/unhealthy.err"; then rc=0; else rc=$?; fi
+check "unhealthy alert failure exits non-zero" test "$rc" -ne 0
+check "unhealthy alert failure preserves backoff state" grep -qE '^0\|0\|[1-9][0-9]*\|' "$STATE_FILE"
+: > "$STUB_LOG"
+HEALTH_OK=0 GW_RUNNING=false SIGNER_ACTIVE=active GW_RESTARTS=0 SIGNER_RESTARTS=0 run
+check "unhealthy alert failure backs off next run" not_remediated
 
 echo "watchdog self-check: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
