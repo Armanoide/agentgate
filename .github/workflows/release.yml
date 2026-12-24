@@ -57,7 +57,7 @@ jobs:
             ## Docker image
 
             ```bash
-            docker pull armanoide/agentgate:${{ github.ref_name }}
+            docker pull armanoide/agentgate:${{ steps.meta.outputs.version }}
             ```
 
             Also available as `armanoide/agentgate:latest`
