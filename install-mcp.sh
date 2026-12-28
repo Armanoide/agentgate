@@ -6,7 +6,7 @@
 # (default: latest GitHub release). Verifies SHA256SUMS before install.
 set -eu
 
-tag="${AGENTGATE_TAG:-}"
+version="${AGENTGATE_TAG:-}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -34,15 +34,15 @@ sha256() {
 }
 
 api="https://api.github.com/repos/Armanoide/agentgate"
-if [ -z "$tag" ]; then
+if [ -z "$version" ]; then
   fetch "$api/releases/latest" "$tmp/release.json" || fetch "$api/releases?per_page=1" "$tmp/release.json"
-  tag="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$tmp/release.json" | head -1)"
+  version="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$tmp/release.json" | head -1)"
 fi
-if [ -z "$tag" ]; then
+if [ -z "$version" ]; then
   echo "no release tag found" >&2
   exit 1
 fi
-case "$tag" in v*) ;; *) tag="v$tag" ;; esac
+case "$version" in v*) ;; *) version="v$version" ;; esac
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -61,8 +61,8 @@ case "$os" in
   darwin) target="${arch}-apple-darwin" ;;
 esac
 
-asset="agentgate-${tag}-${target}.tar.gz"
-base="https://github.com/Armanoide/agentgate/releases/download/${tag}"
+asset="agentgate-${version}-${target}.tar.gz"
+base="https://github.com/Armanoide/agentgate/releases/download/${version}"
 fetch "$base/$asset" "$tmp/$asset"
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
 expected="$(awk -v f="$asset" '$2 == f { print $1; exit }' "$tmp/SHA256SUMS")"
