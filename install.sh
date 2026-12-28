@@ -2,8 +2,8 @@
 # Install agentgate, agentgate-signer and agentgate-mcp from a GitHub release.
 #
 #   curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh
-#   curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version v0.1.0-alpha.10
-#   ./install.sh --version v0.1.0-alpha.10
+#   curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version <tag>
+#   ./install.sh --version <tag>
 #
 # Installs into $PREFIX/bin (default: /usr/local when root, else ~/.local).
 # --version or AGENTGATE_VERSION selects the release tag; default is the latest
