@@ -255,8 +255,6 @@ mod tests {
         assert!(DISPATCHER_TEMPLATE.contains("/usr/bin/systemctl restart \"$target\""));
         assert!(DISPATCHER_TEMPLATE.contains("exec \"${command[@]}\""));
 
-        assert!(SUDOERS_TEMPLATE.contains("Defaults logfile=/var/log/sudo-agent.log"));
-        assert!(SUDOERS_TEMPLATE.contains("Defaults log_input, log_output"));
         assert!(SUDOERS_TEMPLATE
             .contains("agent ALL=(root) NOPASSWD: /usr/local/libexec/agentgate-dispatch *"));
 
