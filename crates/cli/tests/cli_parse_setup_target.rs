@@ -1,4 +1,4 @@
-//! The real clap surface for `target install`.
+//! The real clap surface for `setup` and `target install`.
 
 use std::process::Command;
 
@@ -10,6 +10,44 @@ fn parse(cmd: &[&str]) -> Commands {
         .expect("clap must accept the real grammar")
         .command
         .expect("a subcommand")
+}
+
+#[test]
+fn setup_defaults_dir_force_and_image_tag() {
+    let Commands::Setup {
+        dir,
+        force,
+        image_tag,
+    } = parse(&["agentgate", "setup"])
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(dir, ".");
+    assert!(!force);
+    assert_eq!(image_tag, "0.1.0-alpha.8");
+}
+
+#[test]
+fn setup_accepts_dir_force_and_image_tag_overrides() {
+    let Commands::Setup {
+        dir,
+        force,
+        image_tag,
+    } = parse(&[
+        "agentgate",
+        "setup",
+        "--dir",
+        "/tmp/prod",
+        "--force",
+        "--image-tag",
+        "0.2.0",
+    ])
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(dir, "/tmp/prod");
+    assert!(force);
+    assert_eq!(image_tag, "0.2.0");
 }
 
 #[test]

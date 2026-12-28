@@ -90,6 +90,19 @@ pub enum Commands {
         #[command(subcommand)]
         action: PolicyAction,
     },
+    /// Generate deployment secrets and configs locally (no root needed).
+    #[command(override_usage = "agentgate setup [--dir <path>] [--force] [--image-tag <tag>]")]
+    Setup {
+        /// Deployment directory to populate (default: .)
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Overwrite existing generated files.
+        #[arg(long)]
+        force: bool,
+        /// Image tag written to .env (default: 0.1.0-alpha.8).
+        #[arg(long, default_value = "0.1.0-alpha.8")]
+        image_tag: String,
+    },
     /// Install the root-owned target dispatcher, sudoers rule and policy file.
     #[command(override_usage = "agentgate target install [--force]")]
     Target {

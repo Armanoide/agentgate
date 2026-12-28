@@ -49,6 +49,7 @@ fn version_text(verbose: bool, command: Option<&Commands>) -> String {
         }
         Some(Commands::Identity { .. })
         | Some(Commands::Policy { .. })
+        | Some(Commands::Setup { .. })
         | Some(Commands::Target { .. })
         | None => {}
     }
@@ -90,6 +91,11 @@ async fn main() -> ExitCode {
                 file,
             } => app::policy::apply(host, gateway, gateway_ca, file).await,
         },
+        Some(Commands::Setup {
+            dir,
+            force,
+            image_tag,
+        }) => app::setup::setup(&dir, force, &image_tag),
         Some(Commands::Target { action }) => match action {
             TargetAction::Install { force } => app::target::install(force),
         },
