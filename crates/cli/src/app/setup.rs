@@ -3,11 +3,11 @@
 
 use rand_core::{OsRng, RngCore};
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::ExitCode;
+
+use super::shared::atomic_write;
 
 /// Errors carry their exit code: usage/refusal 2, I/O failure 9.
 type Failure = (u8, String);
@@ -72,6 +72,7 @@ fn gateway_toml_content(pg: &str, redis: &str) -> String {
          signer_socket = \"/run/agentgate/signer.sock\"\n\
          operator_token_file = \"/etc/agentgate/operator.token\"\n\
          operator_name = \"operator\"\n\
+         enforce_allowed_families = true\n\
          blacklist = [\"shutdown\", \"reboot\", \"kill\"]\n\
          \n\
          # Optional TLS for the agent-facing API (both or neither):\n\
@@ -96,34 +97,6 @@ fn gateway_toml_content(pg: &str, redis: &str) -> String {
          # host = \"host1\"\n\
          # host_key = \"ssh-ed25519 AAAA_REPLACE_WITH_PINNED_HOST_KEY host1\"\n"
     )
-}
-
-fn open_secret(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-fn write_secret(path: &Path, content: &str) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let written = open_secret(&tmp).and_then(|mut file| {
-        file.write_all(content.as_bytes())?;
-        file.sync_all()
-    });
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error);
-    }
-    Ok(())
 }
 
 fn run_setup(dir: &Path, force: bool, image_tag: &str) -> Result<String, Failure> {
@@ -177,7 +150,8 @@ fn run_setup(dir: &Path, force: bool, image_tag: &str) -> Result<String, Failure
         ),
     ];
     for (path, content) in &generated {
-        write_secret(path, content).map_err(|e| (9, format!("write {}: {e}", path.display())))?;
+        atomic_write(path, content, Some(0o600))
+            .map_err(|e| (9, format!("write {}: {e}", path.display())))?;
     }
     Ok(next_steps(dir, &paths))
 }
@@ -210,6 +184,7 @@ fn next_steps(dir: &Path, paths: &[&Path]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::shared::mode;
     use domain::config::GatewayConfig;
     use std::path::PathBuf;
 
@@ -219,14 +194,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
-    }
-
-    fn mode(path: &Path) -> u32 {
-        std::fs::metadata(path)
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777
     }
 
     #[test]
@@ -289,7 +256,9 @@ mod tests {
         assert_eq!(cfg.redis_addr, "valkey:6379");
         assert_eq!(cfg.redis_password.as_deref(), Some(redis.as_str()));
         assert_eq!(cfg.operator_name, "operator");
+        assert!(cfg.enforce_allowed_families);
         assert_eq!(cfg.blacklist, ["shutdown", "reboot", "kill"]);
+        assert!(gateway_toml.contains("enforce_allowed_families = true"));
         assert!(cfg.agents.is_empty() && cfg.hosts.is_empty());
         assert!(gateway_toml.contains("# [[agents]]"));
         assert!(gateway_toml.contains("# allowed_operations ="));

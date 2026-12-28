@@ -5,13 +5,12 @@ use client::{
     build_client, drop_ca_for_http, get_policy, resolve_gateway_config, ClientError, PolicyResponse,
 };
 use domain::config::valid_operation;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::shared::operator_token;
+use super::shared::{atomic_write, operator_token, require_root};
 
-const BACKUP_DIR: &str = "/var/backups/agentgate";
+pub(super) const BACKUP_DIR: &str = "/var/backups/agentgate";
 
 fn format_policy(operations: &[String]) -> String {
     let mut out = String::new();
@@ -22,23 +21,17 @@ fn format_policy(operations: &[String]) -> String {
     out
 }
 
-fn require_root(euid: u32) -> Result<(), String> {
-    if euid == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "policy apply must run as root (current euid {euid})"
-        ))
-    }
-}
-
 fn policy_file_name(path: &Path) -> &str {
     path.file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("policy.conf")
 }
 
-fn backup_path(path: &Path, backup_dir: &Path, now: chrono::DateTime<chrono::Utc>) -> PathBuf {
+pub(super) fn backup_path(
+    path: &Path,
+    backup_dir: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PathBuf {
     let name = policy_file_name(path);
     // Nanosecond stamp: two applies in the same second must not overwrite one backup.
     backup_dir.join(format!("{name}.{}", now.format("%Y-%m-%dT%H:%M:%S%.9fZ")))
@@ -79,20 +72,8 @@ fn write_policy(path: &Path, content: &str, backup_dir: &Path) -> Result<Option<
     } else {
         None
     };
-    let name = policy_file_name(path);
-    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-    let written = std::fs::File::create(&tmp).and_then(|mut file| {
-        file.write_all(content.as_bytes())?;
-        file.sync_all()
-    });
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", tmp.display()));
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot replace {}: {e}", path.display()));
-    }
+    atomic_write(path, content, None)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(backup)
 }
 
@@ -156,7 +137,7 @@ pub async fn apply(
     gateway_ca: Option<String>,
     file: String,
 ) -> ExitCode {
-    if let Err(message) = require_root(unsafe { libc::geteuid() }) {
+    if let Err(message) = require_root("policy apply", unsafe { libc::geteuid() }) {
         eprintln!("{message}");
         return ExitCode::from(2);
     }
@@ -240,13 +221,6 @@ mod tests {
         .is_ok());
         let err = validate_operations(&["rm -rf /".into()]).unwrap_err();
         assert!(err.contains("invalid operation"), "{err}");
-    }
-
-    #[test]
-    fn require_root_refuses_non_root() {
-        assert!(require_root(0).is_ok());
-        let err = require_root(1000).unwrap_err();
-        assert!(err.contains("must run as root"), "{err}");
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! Helpers shared by the subcommands.
 
 use client::{read_operator_token, DecisionResponse};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::process::ExitCode;
 
 /// Where the gateway daemon reads its config — the staging compose mount.
@@ -23,6 +27,42 @@ fn resolve_config_from(flag: Option<&str>, env_var: Option<&str>) -> String {
         .or_else(|| env_var.filter(|value| !value.trim().is_empty()))
         .unwrap_or(DEFAULT_CONFIG_PATH)
         .to_string()
+}
+
+pub fn require_root(action: &str, euid: u32) -> Result<(), String> {
+    if euid == 0 {
+        Ok(())
+    } else {
+        Err(format!("{action} must run as root (current euid {euid})"))
+    }
+}
+
+pub fn atomic_write(path: &Path, content: &str, mode: Option<u32>) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    if let Some(mode) = mode {
+        options.mode(mode);
+    }
+    let written = options.open(&tmp).and_then(|mut file| {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()
+    });
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Advisory identity from $USER — the gateway overrides `decided_by` with its
@@ -86,8 +126,27 @@ pub fn submit_decision(
 }
 
 #[cfg(test)]
+pub fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn require_root_refuses_non_root() {
+        assert!(require_root("target install", 0).is_ok());
+        let err = require_root("target install", 1000).unwrap_err();
+        assert!(err.contains("target install must run as root"), "{err}");
+        let err = require_root("policy apply", 1000).unwrap_err();
+        assert!(err.contains("policy apply must run as root"), "{err}");
+    }
 
     #[test]
     fn flag_wins_over_env_even_when_env_differs() {

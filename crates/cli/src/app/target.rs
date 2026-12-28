@@ -3,10 +3,13 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::policy::{backup_path, BACKUP_DIR};
+use super::shared::{atomic_write, require_root};
 
 const DISPATCHER_PATH: &str = "/usr/local/libexec/agentgate-dispatch";
 const SUDOERS_PATH: &str = "/etc/sudoers.d/agentgate";
@@ -20,7 +23,7 @@ const POLICY_TEMPLATE: &str = include_str!("../../../../prod/target/policy.conf.
 type Failure = (u8, String);
 
 pub fn install(force: bool) -> ExitCode {
-    if let Err(message) = require_root(unsafe { libc::geteuid() }) {
+    if let Err(message) = require_root("target install", unsafe { libc::geteuid() }) {
         eprintln!("{message}");
         return ExitCode::from(2);
     }
@@ -36,16 +39,6 @@ pub fn install(force: bool) -> ExitCode {
             eprintln!("{message}");
             ExitCode::from(code)
         }
-    }
-}
-
-fn require_root(euid: u32) -> Result<(), String> {
-    if euid == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "target install must run as root (current euid {euid})"
-        ))
     }
 }
 
@@ -90,23 +83,9 @@ fn chown_root(path: &Path) -> Result<(), Failure> {
 }
 
 fn write_file(path: &Path, content: &str, mode: u32) -> Result<(), Failure> {
-    let parent = path.parent().unwrap_or(Path::new("/"));
-    ensure_dir(parent)?;
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let written = open_mode(&tmp, mode).and_then(|mut file| {
-        file.write_all(content.as_bytes())?;
-        file.sync_all()
-    });
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err((9, format!("write {}: {e}", tmp.display())));
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err((9, format!("replace {}: {e}", path.display())));
-    }
+    ensure_dir(path.parent().unwrap_or(Path::new("/")))?;
+    atomic_write(path, content, Some(mode))
+        .map_err(|e| (9, format!("write {}: {e}", path.display())))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .map_err(|e| (9, format!("chmod {}: {e}", path.display())))?;
     if unsafe { libc::geteuid() } == 0 {
@@ -115,12 +94,49 @@ fn write_file(path: &Path, content: &str, mode: u32) -> Result<(), Failure> {
     Ok(())
 }
 
+fn unsafe_policy_perms(uid: u32, mode: u32) -> bool {
+    uid != 0 || mode & 0o777 != 0o644
+}
+
+fn ensure_policy_safe(path: &Path) -> Result<(), Failure> {
+    let meta = std::fs::metadata(path).map_err(|e| (9, format!("stat {}: {e}", path.display())))?;
+    let mode = meta.permissions().mode() & 0o777;
+    if unsafe { libc::geteuid() } == 0 {
+        chown_root(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+            .map_err(|e| (9, format!("chmod {}: {e}", path.display())))?;
+        Ok(())
+    } else if unsafe_policy_perms(meta.uid(), mode) {
+        Err((
+            9,
+            format!(
+                "unsafe ownership/permissions on {} (uid {}, mode {:o}); must be root-owned mode 0644",
+                path.display(),
+                meta.uid(),
+                mode
+            ),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+const VALIDATION_TMP_DIR: &str = "/tmp";
+
 fn validate_sudoers(
     content: &str,
     validate: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), Failure> {
     static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let tmp = std::env::temp_dir().join(format!(
+    let dir = Path::new(VALIDATION_TMP_DIR);
+    let meta = std::fs::metadata(dir).map_err(|e| (9, format!("stat {}: {e}", dir.display())))?;
+    if meta.uid() != 0 || meta.permissions().mode() & 0o1000 == 0 {
+        return Err((
+            9,
+            format!("{} must be root-owned and sticky", dir.display()),
+        ));
+    }
+    let tmp = dir.join(format!(
         "agentgate-sudoers-{}-{}.tmp",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -135,8 +151,18 @@ fn validate_sudoers(
     outcome.map_err(|message| (9, message))
 }
 
+const VISUDO_CANDIDATES: [&str; 2] = ["/usr/sbin/visudo", "/usr/bin/visudo"];
+
+fn visudo_path() -> Option<&'static str> {
+    VISUDO_CANDIDATES
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+}
+
 fn run_visudo(path: &Path) -> Result<(), String> {
-    let output = Command::new("visudo")
+    let visudo = visudo_path()
+        .ok_or_else(|| "visudo not found at /usr/sbin/visudo or /usr/bin/visudo".to_string())?;
+    let output = Command::new(visudo)
         .arg("-cf")
         .arg(path)
         .output()
@@ -182,9 +208,23 @@ fn install_under(
         format!("installed {} (0440)", sudoers.display()),
     ];
     if write_policy {
+        if policy.exists() {
+            let backup_dir = under(root, BACKUP_DIR);
+            std::fs::create_dir_all(&backup_dir)
+                .map_err(|e| (9, format!("create {}: {e}", backup_dir.display())))?;
+            let backup = backup_path(&policy, &backup_dir, chrono::Utc::now());
+            std::fs::copy(&policy, &backup).map_err(|e| {
+                (
+                    9,
+                    format!("back up {} to {}: {e}", policy.display(), backup.display()),
+                )
+            })?;
+            lines.push(format!("backup {}", backup.display()));
+        }
         write_file(&policy, POLICY_TEMPLATE, 0o644)?;
         lines.push(format!("installed {} (0644)", policy.display()));
     } else {
+        ensure_policy_safe(&policy)?;
         lines.push(format!("kept existing {}", policy.display()));
     }
     Ok(lines)
@@ -193,6 +233,7 @@ fn install_under(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::shared::mode;
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir =
@@ -200,14 +241,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp root");
         dir
-    }
-
-    fn mode(path: &Path) -> u32 {
-        std::fs::metadata(path)
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777
     }
 
     #[test]
@@ -291,28 +324,63 @@ mod tests {
     }
 
     #[test]
-    fn existing_policy_is_kept_unless_force_and_force_overwrites() {
+    fn existing_policy_is_kept_when_safe_and_force_backs_it_up() {
         let root = temp_root("policy");
         let policy = root.join("etc/agentgate/policy.conf");
         std::fs::create_dir_all(policy.parent().unwrap()).expect("policy dir");
         std::fs::write(&policy, "restart docker nginx\n").expect("seed policy");
 
-        let lines = install_under(&root, false, |_| Ok(())).expect("install with policy kept");
-        assert_eq!(
-            std::fs::read_to_string(&policy).unwrap(),
-            "restart docker nginx\n"
-        );
-        assert_eq!(mode(&policy), 0o644);
-        assert!(lines.iter().any(|line| line.contains("kept existing")));
+        if unsafe { libc::geteuid() } == 0 {
+            let lines = install_under(&root, false, |_| Ok(())).expect("install with policy kept");
+            assert_eq!(
+                std::fs::read_to_string(&policy).unwrap(),
+                "restart docker nginx\n"
+            );
+            assert_eq!(mode(&policy), 0o644);
+            assert!(lines.iter().any(|line| line.contains("kept existing")));
+        } else {
+            let (code, message) = install_under(&root, false, |_| Ok(()))
+                .expect_err("unsafe policy ownership must refuse");
+            assert_eq!(code, 9);
+            assert!(message.contains("root-owned"), "{message}");
+            assert_eq!(
+                std::fs::read_to_string(&policy).unwrap(),
+                "restart docker nginx\n"
+            );
+        }
 
         let lines = install_under(&root, true, |_| Ok(())).expect("forced install");
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), POLICY_TEMPLATE);
         assert!(lines.iter().any(|line| line.contains("policy.conf (0644)")));
+        assert!(lines.iter().any(|line| line.contains("backup")));
+        let backup_dir = root.join("var/backups/agentgate");
+        let backup = std::fs::read_dir(&backup_dir)
+            .expect("backup dir")
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("policy.conf.")
+            })
+            .expect("policy backup");
+        assert_eq!(
+            std::fs::read_to_string(backup).unwrap(),
+            "restart docker nginx\n"
+        );
         assert_eq!(
             std::fs::read_to_string(root.join("etc/sudoers.d/agentgate")).unwrap(),
             SUDOERS_TEMPLATE
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unsafe_policy_perms_requires_root_owner_and_0644() {
+        assert!(!unsafe_policy_perms(0, 0o644));
+        assert!(unsafe_policy_perms(1000, 0o644));
+        assert!(unsafe_policy_perms(0, 0o666));
+        assert!(unsafe_policy_perms(0, 0o600));
     }
 
     #[test]
@@ -329,19 +397,15 @@ mod tests {
     }
 
     #[test]
-    fn require_root_refuses_non_root() {
-        assert!(require_root(0).is_ok());
-        let err = require_root(1000).unwrap_err();
-        assert!(err.contains("must run as root"), "{err}");
-    }
-
-    #[test]
     fn sudoers_template_passes_visudo_when_available() {
-        if Command::new("visudo").arg("-V").output().is_err() {
+        if visudo_path().is_none() {
+            eprintln!(
+                "SKIP: visudo not available at /usr/sbin/visudo or /usr/bin/visudo — sudoers template not validated"
+            );
             return;
         }
         let tmp =
-            std::env::temp_dir().join(format!("agentgate-visudo-check-{}.tmp", std::process::id()));
+            Path::new("/tmp").join(format!("agentgate-visudo-check-{}.tmp", std::process::id()));
         std::fs::write(&tmp, SUDOERS_TEMPLATE).expect("write temp");
         let outcome = run_visudo(&tmp);
         let _ = std::fs::remove_file(&tmp);
