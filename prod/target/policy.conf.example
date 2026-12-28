@@ -1,0 +1,2 @@
+# AgentGate target policy — one operation per line, written by `agentgate policy apply`.
+# Allowed lines: restart docker <name> | restart systemctl <unit>.service

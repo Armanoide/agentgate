@@ -1,0 +1,43 @@
+#!/bin/bash
+# Root-owned static dispatcher: only restart docker/systemctl targets listed
+# verbatim in /etc/agentgate/policy.conf are executed.
+set -euo pipefail
+
+POLICY=/etc/agentgate/policy.conf
+
+if [ "$#" -ne 3 ] || [ "$1" != "restart" ]; then
+    echo "usage: $0 restart <docker|systemctl> <target>" >&2
+    exit 2
+fi
+
+kind=$2
+target=$3
+
+case "$kind" in
+    docker)
+        [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "invalid docker target: $target" >&2
+            exit 2
+        }
+        command=(/usr/bin/docker restart "$target")
+        ;;
+    systemctl)
+        [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]*\.service$ ]] || {
+            echo "invalid systemctl unit: $target" >&2
+            exit 2
+        }
+        command=(/usr/bin/systemctl restart "$target")
+        ;;
+    *)
+        echo "unsupported kind: $kind (expected docker or systemctl)" >&2
+        exit 2
+        ;;
+esac
+
+line="restart $kind $target"
+if ! grep -qxF -- "$line" "$POLICY"; then
+    echo "operation not allowed: $line" >&2
+    exit 1
+fi
+
+exec "${command[@]}"

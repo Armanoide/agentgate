@@ -1,0 +1,4 @@
+# AgentGate target sudoers — only the static dispatcher, with sudo logging.
+Defaults logfile=/var/log/sudo-agent.log
+Defaults log_input, log_output
+agent ALL=(root) NOPASSWD: /usr/local/libexec/agentgate-dispatch *
