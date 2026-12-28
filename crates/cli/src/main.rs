@@ -4,7 +4,7 @@
 mod app;
 
 use clap::Parser;
-use cli::{Cli, Commands};
+use cli::{Cli, Commands, PolicyAction};
 use std::process::ExitCode;
 
 /// The `--version` block. `--verbose` adds what the subcommand would actually
@@ -47,7 +47,7 @@ fn version_text(verbose: bool, command: Option<&Commands>) -> String {
         Some(Commands::Approve { config, .. }) | Some(Commands::Deny { config, .. }) => {
             text.push_str(&client_detail(config.as_deref(), None, None));
         }
-        Some(Commands::Identity { .. }) | None => {}
+        Some(Commands::Identity { .. }) | Some(Commands::Policy { .. }) | None => {}
     }
     text
 }
@@ -74,6 +74,19 @@ async fn main() -> ExitCode {
         Some(Commands::Identity { kind, name, force }) => {
             app::identity::identity(&kind, &name, force)
         }
+        Some(Commands::Policy { action }) => match action {
+            PolicyAction::Show {
+                host,
+                gateway,
+                gateway_ca,
+            } => app::policy::show(host, gateway, gateway_ca).await,
+            PolicyAction::Apply {
+                host,
+                gateway,
+                gateway_ca,
+                file,
+            } => app::policy::apply(host, gateway, gateway_ca, file).await,
+        },
         // arg_required_else_help only fires with no args at all — a lone
         // `--verbose` (or any flag without a subcommand) still lands here.
         None => {

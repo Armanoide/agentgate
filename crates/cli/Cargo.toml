@@ -10,7 +10,9 @@ path = "src/main.rs"
 [dependencies]
 gateway = { path = "../gateway" }
 client = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
+libc = { workspace = true }
 tokio = { workspace = true }
 ssh-key = { workspace = true }
 rand_core = { workspace = true }

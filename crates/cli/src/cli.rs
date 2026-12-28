@@ -84,4 +84,41 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Show a host's allowed operations, or write them to the target policy.conf.
+    #[command(override_usage = "agentgate policy <show|apply> --host <host>")]
+    Policy {
+        #[command(subcommand)]
+        action: PolicyAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PolicyAction {
+    /// Print the host's allowed operations, one per line.
+    Show {
+        /// The target host.
+        #[arg(long)]
+        host: String,
+        /// Gateway URL (default: $AGENTGATE_GATEWAY_URL)
+        #[arg(long)]
+        gateway: Option<String>,
+        /// CA/self-signed gateway cert to trust, https:// URLs only (default: $AGENTGATE_GATEWAY_CA, else system roots)
+        #[arg(long)]
+        gateway_ca: Option<String>,
+    },
+    /// Fetch the host policy and write it atomically to policy.conf.
+    Apply {
+        /// The target host.
+        #[arg(long)]
+        host: String,
+        /// Gateway URL (default: $AGENTGATE_GATEWAY_URL)
+        #[arg(long)]
+        gateway: Option<String>,
+        /// CA/self-signed gateway cert to trust, https:// URLs only (default: $AGENTGATE_GATEWAY_CA, else system roots)
+        #[arg(long)]
+        gateway_ca: Option<String>,
+        /// Policy file to write (default: /etc/agentgate/policy.conf).
+        #[arg(long, default_value = "/etc/agentgate/policy.conf")]
+        file: String,
+    },
 }

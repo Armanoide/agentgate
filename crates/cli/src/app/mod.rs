@@ -3,6 +3,7 @@
 pub mod approve;
 pub mod deny;
 pub mod identity;
+pub mod policy;
 pub mod run;
 pub mod serve;
 pub mod shared;
