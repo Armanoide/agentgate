@@ -24,7 +24,7 @@ fn setup_defaults_dir_force_and_image_tag() {
     };
     assert_eq!(dir, ".");
     assert!(!force);
-    assert_eq!(image_tag, "0.1.0-alpha.10");
+    assert_eq!(image_tag, env!("AGENTGATE_IMAGE_TAG"));
 }
 
 #[test]
@@ -40,14 +40,14 @@ fn setup_accepts_dir_force_and_image_tag_overrides() {
         "/tmp/prod",
         "--force",
         "--image-tag",
-        "0.2.0",
+        "next-tag",
     ])
     else {
         panic!("expected setup");
     };
     assert_eq!(dir, "/tmp/prod");
     assert!(force);
-    assert_eq!(image_tag, "0.2.0");
+    assert_eq!(image_tag, "next-tag");
 }
 
 #[test]

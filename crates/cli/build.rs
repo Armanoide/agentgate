@@ -15,6 +15,24 @@ fn stamp(cmd: &str, args: &[&str]) -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // VERSION at the workspace root is the single source of the release tag.
+    println!("cargo:rerun-if-changed=../../VERSION");
+    let version = std::fs::read_to_string("../../VERSION")
+        .expect("read ../../VERSION — the release tag lives there");
+    let version = version.trim();
+    if version.is_empty() {
+        panic!("../../VERSION is empty — put the release tag (e.g. v0.1.0) in it");
+    }
+    let release_tag = if version.starts_with('v') {
+        version.to_string()
+    } else {
+        format!("v{version}")
+    };
+    println!("cargo:rustc-env=AGENTGATE_RELEASE_TAG={release_tag}");
+    println!(
+        "cargo:rustc-env=AGENTGATE_IMAGE_TAG={}",
+        release_tag.trim_start_matches('v')
+    );
     // .git lives at the workspace root, not in this package; a build without
     // git (tarball, docker context) keeps the stamp "unknown". Paths are
     // package-relative (crates/cli), and a worktree reports its own git dir.
