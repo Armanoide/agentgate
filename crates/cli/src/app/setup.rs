@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn generates_secret_files_with_owner_only_modes_and_parseable_configs() {
         let dir = temp_dir("ok");
-        let print = run_setup(&dir, false, "0.1.0-alpha.9").expect("setup");
+        let print = run_setup(&dir, false, "0.1.0-alpha.10").expect("setup");
         assert_eq!(mode(&dir.join(".env")), 0o600);
         assert_eq!(mode(&dir.join("config")), 0o700);
         for name in [
@@ -214,7 +214,7 @@ mod tests {
         let env = std::fs::read_to_string(dir.join(".env")).expect(".env");
         assert!(env.contains("DOMAIN=armanoide.net"));
         assert!(env.contains("TZ=Europe/Paris"));
-        assert!(env.contains("IMAGE_TAG=0.1.0-alpha.9"));
+        assert!(env.contains("IMAGE_TAG=0.1.0-alpha.10"));
         let field = |name: &str| {
             env.lines()
                 .find_map(|line| line.strip_prefix(&format!("{name}=")))
@@ -279,7 +279,7 @@ mod tests {
     fn refuses_existing_file_without_force_and_keeps_it() {
         let dir = temp_dir("refuse");
         std::fs::write(dir.join(".env"), "keep\n").expect("seed");
-        let (code, message) = run_setup(&dir, false, "0.1.0-alpha.9").expect_err("must refuse");
+        let (code, message) = run_setup(&dir, false, "0.1.0-alpha.10").expect_err("must refuse");
         assert_eq!(code, 2);
         assert!(message.contains("already exists — pass --force to overwrite"));
         assert_eq!(std::fs::read_to_string(dir.join(".env")).unwrap(), "keep\n");
@@ -288,7 +288,7 @@ mod tests {
         std::fs::remove_file(dir.join(".env")).expect("remove seed");
         std::fs::create_dir_all(dir.join("config")).expect("config");
         std::fs::write(dir.join("config/signer.toml"), "keep\n").expect("seed");
-        let (code, message) = run_setup(&dir, false, "0.1.0-alpha.9").expect_err("must refuse");
+        let (code, message) = run_setup(&dir, false, "0.1.0-alpha.10").expect_err("must refuse");
         assert_eq!(code, 2);
         assert!(message.contains("signer.toml"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -297,9 +297,9 @@ mod tests {
     #[test]
     fn force_overwrites_existing_files_with_fresh_secrets() {
         let dir = temp_dir("force");
-        run_setup(&dir, false, "0.1.0-alpha.9").expect("first setup");
+        run_setup(&dir, false, "0.1.0-alpha.10").expect("first setup");
         let old_env = std::fs::read_to_string(dir.join(".env")).unwrap();
-        let (code, _) = run_setup(&dir, false, "0.1.0-alpha.9").expect_err("refuse second");
+        let (code, _) = run_setup(&dir, false, "0.1.0-alpha.10").expect_err("refuse second");
         assert_eq!(code, 2);
         let print = run_setup(&dir, true, "0.2.0").expect("forced setup");
         let new_env = std::fs::read_to_string(dir.join(".env")).unwrap();
