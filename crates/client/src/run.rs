@@ -12,7 +12,7 @@ use crate::error::ClientError;
 use crate::signing::signature_header;
 use domain::model::ExitCode;
 use domain::wire::{
-    CommandResponse, DecisionRequest, DecisionResponse, SignedBody, AUTH_NAMESPACE,
+    CommandResponse, DecisionRequest, DecisionResponse, PolicyResponse, SignedBody, AUTH_NAMESPACE,
     DECISION_NAMESPACE, STATUS_NAMESPACE,
 };
 
@@ -218,6 +218,35 @@ pub async fn post_decision(
     serde_json::from_str(&text).map_err(|e| {
         ClientError::Connexion(format!("unparseable decision response ({status}): {e}"))
     })
+}
+
+/// GET `/api/policy` with the operator token — the host's allowed operations.
+pub async fn get_policy(
+    client: &reqwest::Client,
+    gateway: &str,
+    host: &str,
+    operator_token: &str,
+) -> Result<PolicyResponse, ClientError> {
+    let resp = client
+        .get(format!("{gateway}/api/policy"))
+        .query(&[("host", host)])
+        .header("X-Operator-Token", operator_token)
+        .send()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("policy request failed: {e}")))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| ClientError::Connexion(format!("cannot read policy response: {e}")))?;
+    if !status.is_success() {
+        return Err(ClientError::Connexion(format!(
+            "gateway refused policy request ({status}): {}",
+            text.trim()
+        )));
+    }
+    serde_json::from_str(&text)
+        .map_err(|e| ClientError::Connexion(format!("unparseable policy response ({status}): {e}")))
 }
 
 /// Poll until the operator resolves. The gateway answers `expired` when the

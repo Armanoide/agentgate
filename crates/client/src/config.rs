@@ -3,7 +3,7 @@
 //! serve-only and never read here.
 
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::ClientError;
 
@@ -89,15 +89,7 @@ pub fn default_home_base() -> PathBuf {
     base.unwrap_or_default()
 }
 
-/// Resolve the client's connection values: flag > env > file, per value.
-/// A missing config file is not an error — only `gateway_url` and
-/// `agent_key` are required, from any of the three sources.
-pub fn resolve_client_config(
-    config_flag: Option<&str>,
-    gateway_flag: Option<&str>,
-    agent_key_flag: Option<&str>,
-    gateway_ca_flag: Option<&str>,
-) -> Result<ClientConfig, ClientError> {
+fn read_file_config(config_flag: Option<&str>) -> Result<(PathBuf, FileConfig), ClientError> {
     let path = config_path_from(
         config_flag,
         std::env::var("AGENTGATE_CONFIG").ok().as_deref(),
@@ -114,18 +106,38 @@ pub fn resolve_client_config(
             )))
         }
     };
+    Ok((path, file))
+}
 
-    let gateway_url = resolve_value(
+fn resolve_gateway(
+    gateway_flag: Option<&str>,
+    path: &Path,
+    file: &FileConfig,
+) -> Result<String, ClientError> {
+    resolve_value(
         gateway_flag,
         std::env::var("AGENTGATE_GATEWAY_URL").ok(),
-        file.gateway_url,
+        file.gateway_url.clone(),
     )
     .ok_or_else(|| {
         ClientError::Usage(format!(
             "missing gateway URL — pass --gateway, set $AGENTGATE_GATEWAY_URL or add gateway_url to {}",
             path.display()
         ))
-    })?;
+    })
+}
+
+/// Resolve the client's connection values: flag > env > file, per value.
+/// A missing config file is not an error — only `gateway_url` and
+/// `agent_key` are required, from any of the three sources.
+pub fn resolve_client_config(
+    config_flag: Option<&str>,
+    gateway_flag: Option<&str>,
+    agent_key_flag: Option<&str>,
+    gateway_ca_flag: Option<&str>,
+) -> Result<ClientConfig, ClientError> {
+    let (path, file) = read_file_config(config_flag)?;
+    let gateway_url = resolve_gateway(gateway_flag, &path, &file)?;
     let agent_key = resolve_value(
         agent_key_flag,
         std::env::var("AGENTGATE_AGENT_KEY").ok(),
@@ -148,6 +160,23 @@ pub fn resolve_client_config(
         agent_key,
         gateway_ca,
     })
+}
+
+/// Gateway URL and CA for operator commands that never sign — same
+/// flag > env > file chain, no agent key required.
+pub fn resolve_gateway_config(
+    config_flag: Option<&str>,
+    gateway_flag: Option<&str>,
+    gateway_ca_flag: Option<&str>,
+) -> Result<(String, Option<String>), ClientError> {
+    let (path, file) = read_file_config(config_flag)?;
+    let gateway_url = resolve_gateway(gateway_flag, &path, &file)?;
+    let gateway_ca = resolve_value(
+        gateway_ca_flag,
+        std::env::var("AGENTGATE_GATEWAY_CA").ok(),
+        file.gateway_ca,
+    );
+    Ok((gateway_url, gateway_ca))
 }
 
 #[cfg(test)]
@@ -286,6 +315,16 @@ agent_key = "/home/ops/key"
         let err = resolve_client_config(Some(path.to_str().unwrap()), None, None, None)
             .expect_err("bad toml must fail");
         assert!(err.to_string().contains("config file"), "{err}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn gateway_config_resolves_without_agent_key() {
+        let path = temp_file("gateway_url = \"https://gw:8443\"\ngateway_ca = \"/etc/ca.pem\"\n");
+        let (url, ca) =
+            resolve_gateway_config(Some(path.to_str().unwrap()), None, None).expect("resolves");
+        assert_eq!(url, "https://gw:8443");
+        assert_eq!(ca.as_deref(), Some("/etc/ca.pem"));
         std::fs::remove_file(path).unwrap();
     }
 

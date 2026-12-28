@@ -275,6 +275,25 @@ async fn post_decision_signs_and_posts_the_callers_body_once() {
 }
 
 #[tokio::test]
+async fn get_policy_parses_operations_and_sends_host_query() {
+    let (gateway, seen, key_path) = fake_gateway(vec![
+        r#"{"host":"host1","operations":["restart docker nginx","restart systemctl cron.service"]}"#,
+    ])
+    .await;
+    let client = build_client(None).expect("http client");
+    let policy = get_policy(&client, &gateway, "host1", "test-operator-token")
+        .await
+        .expect("policy");
+    assert_eq!(policy.host, "host1");
+    assert_eq!(
+        policy.operations,
+        ["restart docker nginx", "restart systemctl cron.service"]
+    );
+    assert_eq!(*seen.lock().unwrap(), vec!["/api/policy?host=host1"]);
+    let _ = std::fs::remove_file(key_path);
+}
+
+#[tokio::test]
 async fn executed_response_is_untouched_by_the_wait() {
     let (gateway, seen, key_path) = fake_gateway(vec![
         r#"{"statut":"executed","sortie":"hello","code_retour":0}"#,
