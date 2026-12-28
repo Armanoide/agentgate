@@ -56,6 +56,14 @@ GET `/api/policy?host=<host>` with `X-Operator-Token` from `$AGENTGATE_OPERATOR_
 
 Root only (non-root exit 2). Fetches the same policy, re-validates every line (`restart docker <name>` or `restart systemctl <unit>.service`), backs up an existing file to `/var/backups/agentgate/<name>.<ISO8601 UTC>`, then fsyncs a temp file and renames it over the target (default `/etc/agentgate/policy.conf`). Prints `wrote <path> (<n> operations)` and `backup <path>` when an old file existed. Exit 0 ok, 2 usage/root/token/config, 9 connection/write/invalid gateway operation.
 
+## `agentgate setup [--dir <path>] [--force] [--image-tag <tag>]`
+
+No root needed. Generates under `--dir` (default `.`): `.env` (`DOMAIN`, `TZ`, random hex `POSTGRES_PASSWORD`/`REDIS_PASSWORD`, `IMAGE_TAG` default `0.1.0-alpha.8`) and `config/` (0700) with `operator.token` (32-byte random hex), `signer_ed25519` (Ed25519 OpenSSH key), `signer.toml` (matching `redis_password`, `socket_group = "agentgate-signer"`) and `gateway.toml` (production addresses, matching passwords, commented `[[agents]]`/`[[hosts]]`/`allowed_operations`/ntfy/TLS placeholders). Files are 0600; secrets are never printed. Existing files are refused without `--force`. Prints the written paths and next steps (signer user/install, certs, compose, target install, policy apply). Exit 0 ok, 2 usage/refusal/invalid tag, 9 write/keygen failure.
+
+## `agentgate target install [--force]`
+
+Root only (non-root exit 2). Installs the embedded templates from `prod/target/`: `/usr/local/libexec/agentgate-dispatch` (0755 root:root), `/etc/sudoers.d/agentgate` (0440 root:root, validated with `visudo -cf` before any write) and `/etc/agentgate/policy.conf` (0644 root, comment-only template). Parent dirs are created 0755 root; writes are atomic temp+rename. Existing dispatcher or sudoers is refused without `--force`; an existing policy is kept unless `--force`. Prints each installed/kept path and `next: agentgate policy apply --host <host>`. Exit 0 ok, 2 root/refusal, 9 visudo/write failure.
+
 ## `agentgate identity <agent|host> <name> [--force]`
 
 Examples: `agentgate identity agent agent1`, `agentgate identity host host2`.
