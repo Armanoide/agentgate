@@ -4,7 +4,7 @@
 //! LAN only). Called by `agentgate serve`; `run()` never reads the process
 //! environment — the CLI layer resolves the config path.
 
-use crate::api::{command, decision, status, AppState};
+use crate::api::{command, decision, policy, status, AppState};
 use crate::auth::parse_registered_keys;
 use crate::wiring::wire;
 use anyhow::Context;
@@ -96,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .merge(command::routes())
         .merge(status::routes())
         .merge(decision::routes())
+        .merge(policy::routes())
         .nest("/console", routes_console)
         // an unknown /api/* path is a 404, never the SPA index served by the
         // outer fallback once the console is baked in

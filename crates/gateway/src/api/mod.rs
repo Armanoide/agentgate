@@ -3,6 +3,7 @@
 pub(crate) mod command;
 pub(crate) mod console;
 pub(crate) mod decision;
+pub(crate) mod policy;
 pub(crate) mod shared;
 pub(crate) mod status;
 

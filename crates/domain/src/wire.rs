@@ -61,6 +61,13 @@ pub struct DecisionResponse {
     pub code_retour: i32,
 }
 
+/// `GET /api/policy` answer — the host's allowed operations, sorted and deduped.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PolicyResponse {
+    pub host: String,
+    pub operations: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +100,15 @@ mod tests {
         assert_eq!(parsed.id, "a7f2-9c3d");
         assert_eq!(parsed.decision, DecisionKind::Approve);
         assert_eq!(parsed.reason, None);
+    }
+
+    #[test]
+    fn policy_response_roundtrips_host_and_operations() {
+        let parsed: PolicyResponse =
+            serde_json::from_str(r#"{"host":"host1","operations":["restart docker nginx"]}"#)
+                .expect("valid policy response");
+        assert_eq!(parsed.host, "host1");
+        assert_eq!(parsed.operations, ["restart docker nginx"]);
     }
 
     #[test]

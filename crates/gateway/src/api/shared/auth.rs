@@ -88,3 +88,46 @@ pub(crate) fn authenticate_request(
     }
     Ok((agent, req))
 }
+
+/// Why the operator token gate refused — each caller maps it to its own envelope.
+pub(crate) enum OperatorRefusal {
+    NotConfigured,
+    Missing,
+    Mismatch,
+}
+
+/// Operator token gate shared by `/api/decision` and `/api/policy`: file read per
+/// request, trimmed, non-empty, constant-time compare against `X-Operator-Token`.
+pub(crate) fn authenticate_operator(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), OperatorRefusal> {
+    // shortcut: token file is read per request so rotation needs no restart; a blocking read is fine for low-frequency operator calls — cache or async I/O if decisions become hot.
+    let configured = match state.config.operator_token_file.as_deref() {
+        Some(path) => std::fs::read_to_string(path)
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty()),
+        None => None,
+    };
+    let Some(configured) = configured else {
+        return Err(OperatorRefusal::NotConfigured);
+    };
+    let Some(presented) = headers
+        .get("X-Operator-Token")
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Err(OperatorRefusal::Missing);
+    };
+    if !constant_time_eq(presented.as_bytes(), configured.as_bytes()) {
+        return Err(OperatorRefusal::Mismatch);
+    }
+    Ok(())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}

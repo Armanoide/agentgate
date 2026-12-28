@@ -1,7 +1,10 @@
 //! The `/api/decision` gate and envelope — decision-only, not shared with the
 //! agent endpoints (its own namespace, its own statut vocabulary).
 
-use crate::api::shared::{auth::fresh_enough, AppState};
+use crate::api::shared::{
+    auth::{authenticate_operator, fresh_enough, OperatorRefusal},
+    AppState,
+};
 use crate::auth::{authenticate, DECISION_NAMESPACE};
 use axum::{
     http::HeaderMap,
@@ -50,52 +53,29 @@ pub(crate) fn authenticate_decision_request(
             ExitCode::Refused.code(),
         ));
     }
-    // shortcut: token file is read per request so rotation needs no restart; a blocking read is fine for low-frequency operator calls — cache or async I/O if decisions become hot.
-    let configured = match state.config.operator_token_file.as_deref() {
-        Some(path) => std::fs::read_to_string(path)
-            .ok()
-            .map(|token| token.trim().to_string())
-            .filter(|token| !token.is_empty()),
-        None => None,
-    };
-    let Some(configured) = configured else {
-        tracing::warn!("decision refused: operator authentication not configured");
+    if let Err(refusal) = authenticate_operator(state, headers) {
+        let reason = match refusal {
+            OperatorRefusal::NotConfigured => {
+                tracing::warn!("decision refused: operator authentication not configured");
+                "operator authentication not configured"
+            }
+            OperatorRefusal::Missing => {
+                tracing::warn!("decision refused: missing operator token header");
+                "operator token required"
+            }
+            OperatorRefusal::Mismatch => {
+                tracing::warn!("decision refused: operator token mismatch");
+                "operator token refused"
+            }
+        };
         return Err(decision_response(
             "refused",
-            Some("operator authentication not configured".into()),
-            ExitCode::Refused.code(),
-        ));
-    };
-
-    let Some(presented) = headers
-        .get("X-Operator-Token")
-        .and_then(|value| value.to_str().ok())
-    else {
-        tracing::warn!("decision refused: missing operator token header");
-        return Err(decision_response(
-            "refused",
-            Some("operator token required".into()),
-            ExitCode::Refused.code(),
-        ));
-    };
-
-    if !constant_time_eq(presented.as_bytes(), configured.as_bytes()) {
-        tracing::warn!("decision refused: operator token mismatch");
-        return Err(decision_response(
-            "refused",
-            Some("operator token refused".into()),
+            Some(reason.into()),
             ExitCode::Refused.code(),
         ));
     }
 
     Ok(req)
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// The `/api/decision` envelope — `statut` is granted/denied/expired/refused.
