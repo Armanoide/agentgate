@@ -272,10 +272,9 @@ pub fn valid_operation(line: &str) -> bool {
     }
     if let Some(unit) = line.strip_prefix("restart systemctl ") {
         return unit.strip_suffix(".service").is_some_and(|stem| {
-            !stem.is_empty()
-                && stem
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+            let mut chars = stem.chars();
+            matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric())
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
         });
     }
     false

@@ -334,6 +334,7 @@ fn rejects_invalid_allowed_operations() {
         "restart systemctl cron",
         "restart systemctl cron.service extra",
         "restart systemctl .service",
+        "restart systemctl -H.service",
         "restart systemctl foo.service; id",
         "sudo restart docker nginx",
         "restart docker nginx\nreboot",
