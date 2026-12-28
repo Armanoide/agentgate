@@ -26,6 +26,9 @@ pub struct AgentConfig {
     /// Families this agent may run.
     #[serde(default)]
     pub allowed_families: Vec<String>,
+    /// Exact dispatcher operations for the target's policy.conf.
+    #[serde(default)]
+    pub allowed_operations: Vec<String>,
 }
 
 /// One target host and the pinned host key the gateway refuses everything else.

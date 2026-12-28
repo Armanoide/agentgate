@@ -281,6 +281,84 @@ fn postgres_url_roundtrips_encoded_password() {
 }
 
 #[test]
+fn allowed_operations_default_to_empty() {
+    let cfg = GatewayConfig::from_toml(MINIMAL).expect("minimal config must parse");
+    assert!(cfg.agents.is_empty());
+    let toml = format!(
+        r#"{MINIMAL}
+[[agents]]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
+"#
+    );
+    let cfg = GatewayConfig::from_toml(&toml).expect("agent without operations must parse");
+    assert!(cfg.agents[0].allowed_operations.is_empty());
+}
+
+#[test]
+fn accepts_valid_allowed_operations() {
+    let lines = [
+        "restart docker nginx",
+        "restart docker my_app-1.0",
+        "restart systemctl cron.service",
+        "restart systemctl foo@bar.service",
+        "restart systemctl my-unit_1.service",
+    ];
+    for line in lines {
+        let toml = format!(
+            r#"{MINIMAL}
+[[agents]]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
+allowed_operations = ["{line}"]
+"#
+        );
+        let cfg = GatewayConfig::from_toml(&toml).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(cfg.agents[0].allowed_operations, [line]);
+    }
+}
+
+#[test]
+fn rejects_invalid_allowed_operations() {
+    let lines = [
+        "",
+        "   ",
+        "restart docker",
+        "restart docker ",
+        "restart docker nginx extra",
+        "restart docker nginx;rm -rf /",
+        "restart docker -bad",
+        "restart docker foo/bar",
+        "restart systemctl cron",
+        "restart systemctl cron.service extra",
+        "restart systemctl .service",
+        "restart systemctl foo.service; id",
+        "sudo restart docker nginx",
+        "restart docker nginx\nreboot",
+    ];
+    for line in lines {
+        let escaped = line.replace('\\', "\\\\").replace('\n', "\\n");
+        let toml = format!(
+            r#"{MINIMAL}
+[[agents]]
+name = "agent1"
+public_key = "ssh-ed25519 AAAA_TEST agent1"
+allowed_hosts = ["host1"]
+allowed_operations = ["{escaped}"]
+"#
+        );
+        let err = GatewayConfig::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, CoreError::Config(_)), "{line}: {err}");
+        assert!(
+            err.to_string().contains("allowed_operations"),
+            "{line}: {err}"
+        );
+    }
+}
+
+#[test]
 fn debug_redacts_store_passwords() {
     let cfg = GatewayConfig::from_toml(&format!(
         "{MINIMAL}\npostgres_password = \"pg-secret\"\nredis_password = \"redis-secret\"\n"

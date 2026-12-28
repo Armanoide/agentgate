@@ -246,6 +246,37 @@ impl GatewayConfig {
                 )));
             }
         }
+        for agent in &config.agents {
+            for operation in &agent.allowed_operations {
+                if !valid_operation(operation) {
+                    return Err(CoreError::Config(format!(
+                        "allowed_operations entry '{operation}' for agent '{}' must be \"restart docker <name>\" or \"restart systemctl <unit>.service\"",
+                        agent.name
+                    )));
+                }
+            }
+        }
         Ok(config)
     }
+}
+
+/// Strict dispatcher line: `restart docker <name>` or `restart systemctl <unit>.service`.
+fn valid_operation(line: &str) -> bool {
+    let allowed_name = |name: &str| {
+        let mut chars = name.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    };
+    if let Some(name) = line.strip_prefix("restart docker ") {
+        return allowed_name(name);
+    }
+    if let Some(unit) = line.strip_prefix("restart systemctl ") {
+        return unit.strip_suffix(".service").is_some_and(|stem| {
+            !stem.is_empty()
+                && stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+        });
+    }
+    false
 }
