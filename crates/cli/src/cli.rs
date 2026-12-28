@@ -90,6 +90,22 @@ pub enum Commands {
         #[command(subcommand)]
         action: PolicyAction,
     },
+    /// Install the root-owned target dispatcher, sudoers rule and policy file.
+    #[command(override_usage = "agentgate target install [--force]")]
+    Target {
+        #[command(subcommand)]
+        action: TargetAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TargetAction {
+    /// Install dispatcher, sudoers rule and policy.conf (root on the target).
+    Install {
+        /// Overwrite existing dispatcher, sudoers and policy files.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]

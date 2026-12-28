@@ -5,4 +5,4 @@
 
 pub mod cli;
 
-pub use cli::{Cli, Commands, PolicyAction};
+pub use cli::{Cli, Commands, PolicyAction, TargetAction};
