@@ -24,7 +24,7 @@ fn setup_defaults_dir_force_and_image_tag() {
     };
     assert_eq!(dir, ".");
     assert!(!force);
-    assert_eq!(image_tag, "0.1.0-alpha.8");
+    assert_eq!(image_tag, "0.1.0-alpha.9");
 }
 
 #[test]

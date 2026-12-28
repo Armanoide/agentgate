@@ -99,8 +99,8 @@ pub enum Commands {
         /// Overwrite existing generated files.
         #[arg(long)]
         force: bool,
-        /// Image tag written to .env (default: 0.1.0-alpha.8).
-        #[arg(long, default_value = "0.1.0-alpha.8")]
+        /// Image tag written to .env (default: 0.1.0-alpha.9).
+        #[arg(long, default_value = "0.1.0-alpha.9")]
         image_tag: String,
     },
     /// Install the root-owned target dispatcher, sudoers rule and policy file.

@@ -58,7 +58,7 @@ Root only (non-root exit 2). Fetches the same policy, re-validates every line (`
 
 ## `agentgate setup [--dir <path>] [--force] [--image-tag <tag>]`
 
-No root needed. Generates under `--dir` (default `.`): `.env` (`DOMAIN`, `TZ`, random hex `POSTGRES_PASSWORD`/`REDIS_PASSWORD`, `IMAGE_TAG` default `0.1.0-alpha.8`) and `config/` (0700) with `operator.token` (32-byte random hex), `signer_ed25519` (Ed25519 OpenSSH key), `signer.toml` (matching `redis_password`, `socket_group = "agentgate-signer"`) and `gateway.toml` (production addresses, matching passwords, commented `[[agents]]`/`[[hosts]]`/`allowed_operations`/ntfy/TLS placeholders). Files are 0600; secrets are never printed. Existing files are refused without `--force`. Prints the written paths and next steps (signer user/install, certs, compose, target install, policy apply). Exit 0 ok, 2 usage/refusal/invalid tag, 9 write/keygen failure.
+No root needed. Generates under `--dir` (default `.`): `.env` (`DOMAIN`, `TZ`, random hex `POSTGRES_PASSWORD`/`REDIS_PASSWORD`, `IMAGE_TAG` default `0.1.0-alpha.9`) and `config/` (0700) with `operator.token` (32-byte random hex), `signer_ed25519` (Ed25519 OpenSSH key), `signer.toml` (matching `redis_password`, `socket_group = "agentgate-signer"`) and `gateway.toml` (production addresses, matching passwords, commented `[[agents]]`/`[[hosts]]`/`allowed_operations`/ntfy/TLS placeholders). Files are 0600; secrets are never printed. Existing files are refused without `--force`. Prints the written paths and next steps (signer user/install, certs, compose, target install, policy apply). Exit 0 ok, 2 usage/refusal/invalid tag, 9 write/keygen failure.
 
 ## `agentgate target install [--force]`
 
