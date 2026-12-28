@@ -13,7 +13,110 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create release and attach install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Release assets and Docker image are attached by CI."
+          fi
+          gh release upload "$GITHUB_REF_NAME" install.sh --clobber
+
+  build-assets:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+            ext: ""
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+            ext: ""
+          - target: x86_64-apple-darwin
+            os: macos-13
+            archive: tar.gz
+            ext: ""
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+            ext: ""
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install aarch64 Linux cross toolchain
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Build
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin agentgate --bin agentgate-signer --bin agentgate-mcp
+
+      - name: Package
+        shell: bash
+        run: |
+          name="agentgate-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p dist
+          for bin in agentgate agentgate-signer agentgate-mcp; do
+            cp "target/${{ matrix.target }}/release/${bin}${{ matrix.ext }}" "dist/${bin}${{ matrix.ext }}"
+          done
+          cp README.md LICENSE dist/
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            powershell -NoProfile -Command "Compress-Archive -Path 'dist/*' -DestinationPath '${name}.zip'"
+          else
+            tar -czf "${name}.tar.gz" -C dist agentgate agentgate-signer agentgate-mcp README.md LICENSE
+          fi
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "agentgate-${GITHUB_REF_NAME}-${{ matrix.target }}.${{ matrix.archive }}" --clobber
+
+  checksums:
+    needs: build-assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$GITHUB_REF_NAME" --pattern 'agentgate-*' --dir dist
+
+      - name: Compute SHA256SUMS
+        run: cd dist && sha256sum agentgate-* > SHA256SUMS
+
+      - name: Upload SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --clobber
+
   publish:
+    needs: create-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +129,7 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      # latest is attached to every v* tag push (raw value, not semver-derived).
+      # latest only on stable tags (no prerelease suffix); semver tags on every v* tag.
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -35,7 +138,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
           labels: |
             org.opencontainers.image.title=AgentGate
             org.opencontainers.image.description=SSH gateway for AI agents with human approval: gateway daemon and separate signing process
@@ -47,10 +150,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: true
+          sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Create GitHub release
+      - name: Update release body
         uses: softprops/action-gh-release@v2
         with:
           body: |
@@ -60,7 +165,17 @@ jobs:
             docker pull armanoide/agentgate:${{ steps.meta.outputs.version }}
             ```
 
-            Also available as `armanoide/agentgate:latest`
+            Also available as `armanoide/agentgate:latest` (stable tags only)
 
             [View on Docker Hub](https://hub.docker.com/r/armanoide/agentgate)
+
+            ## Binaries
+
+            Linux/macOS (x86_64, aarch64):
+
+            ```bash
+            curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version ${{ github.ref_name }}
+            ```
+
+            Archives `agentgate-${{ github.ref_name }}-<target>.tar.gz` (zip for Windows) and `SHA256SUMS` are attached to this release.
           generate_release_notes: false
