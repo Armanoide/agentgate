@@ -1,37 +1,86 @@
 #!/bin/sh
-# Install agentgate-mcp — one-shot, Rust only, no root.
-# Always downloads the tagged source into a scratch dir, builds the mcp crate
-# and removes the scratch dir on exit.
-#   ./install-mcp.sh        # or: curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh
-# Requires cargo + Rust 1.89+. Installs into ~/.cargo/bin.
-# AGENTGATE_TAG overrides the tag to install (default: the latest v0.1.0-alpha.* tag from origin, auto-detected).
+# Install agentgate-mcp from the GitHub release assets — no Rust, no root.
+#   ./install-mcp.sh
+#   curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh
+# Installs to ~/.local/bin/agentgate-mcp. AGENTGATE_TAG overrides the tag
+# (default: latest GitHub release). Verifies SHA256SUMS before install.
 set -eu
 
-if ! command -v cargo >/dev/null 2>&1; then
-  echo "need cargo + Rust 1.89+ — install via https://rustup.rs" >&2
-  exit 1
-fi
+tag="${AGENTGATE_TAG:-}"
 
-if [ -z "${AGENTGATE_TAG:-}" ]; then
-  tag="$(git ls-remote --tags https://github.com/Armanoide/agentgate.git 'refs/tags/v0.1.0-alpha.*' \
-    | grep -v '\^{}' \
-    | awk '{print $2}' \
-    | sed 's|refs/tags/||' \
-    | sort -V \
-    | tail -1)"
-else
-  tag="$AGENTGATE_TAG"
-fi
-if [ -z "$tag" ]; then
-  echo "no v0.1.0-alpha.* tag found on origin" >&2
-  exit 1
-fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git clone --quiet --depth 1 --branch "$tag" "https://github.com/Armanoide/agentgate.git" "$tmp/agentgate"
-cd "$tmp/agentgate/crates/mcp"
-cargo install --path . --locked
 
-echo "✓ agentgate-mcp installed"
-echo "→ make sure ~/.cargo/bin is on PATH (export PATH=\"\$HOME/.cargo/bin:\$PATH\")"
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$1" -o "$2"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$2" "$1"
+  else
+    echo "need curl or wget" >&2
+    exit 1
+  fi
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "need sha256sum or shasum" >&2
+    exit 1
+  fi
+}
+
+api="https://api.github.com/repos/Armanoide/agentgate"
+if [ -z "$tag" ]; then
+  fetch "$api/releases/latest" "$tmp/release.json" || fetch "$api/releases?per_page=1" "$tmp/release.json"
+  tag="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$tmp/release.json" | head -1)"
+fi
+if [ -z "$tag" ]; then
+  echo "no release tag found" >&2
+  exit 1
+fi
+case "$tag" in v*) ;; *) tag="v$tag" ;; esac
+
+os="$(uname -s)"
+arch="$(uname -m)"
+case "$os" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) echo "unsupported OS: $os" >&2; exit 1 ;;
+esac
+case "$arch" in
+  x86_64|amd64) arch=x86_64 ;;
+  aarch64|arm64) arch=aarch64 ;;
+  *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+case "$os" in
+  linux) target="${arch}-unknown-linux-gnu" ;;
+  darwin) target="${arch}-apple-darwin" ;;
+esac
+
+asset="agentgate-${tag}-${target}.tar.gz"
+base="https://github.com/Armanoide/agentgate/releases/download/${tag}"
+fetch "$base/$asset" "$tmp/$asset"
+fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+expected="$(awk -v f="$asset" '$2 == f { print $1; exit }' "$tmp/SHA256SUMS")"
+if [ -z "$expected" ]; then
+  echo "SHA256SUMS has no entry for $asset" >&2
+  exit 1
+fi
+actual="$(sha256 "$tmp/$asset")"
+if [ "$actual" != "$expected" ]; then
+  echo "checksum mismatch for $asset" >&2
+  exit 1
+fi
+
+mkdir "$tmp/unpack"
+tar -xzf "$tmp/$asset" -C "$tmp/unpack"
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$tmp/unpack/agentgate-mcp" "$HOME/.local/bin/agentgate-mcp"
+
+echo "✓ agentgate-mcp installed to $HOME/.local/bin/agentgate-mcp"
+echo "→ make sure $HOME/.local/bin is on PATH (export PATH=\"\$HOME/.local/bin:\$PATH\")"
 echo "→ enroll it in your global opencode config (~/.config/opencode/opencode.json) — see docs/guide/getting-started.md (MCP approval surface)"
