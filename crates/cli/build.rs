@@ -23,16 +23,10 @@ fn main() {
     if version.is_empty() {
         panic!("../../VERSION is empty — put the release tag (e.g. v0.1.0) in it");
     }
-    let release_tag = if version.starts_with('v') {
-        version.to_string()
-    } else {
-        format!("v{version}")
-    };
-    println!("cargo:rustc-env=AGENTGATE_RELEASE_TAG={release_tag}");
-    println!(
-        "cargo:rustc-env=AGENTGATE_IMAGE_TAG={}",
-        release_tag.trim_start_matches('v')
-    );
+    if !version.starts_with('v') {
+        panic!("../../VERSION must start with 'v' (e.g. v0.1.0) — got {version}");
+    }
+    println!("cargo:rustc-env=AGENTGATE_IMAGE_TAG={}", &version[1..]);
     // .git lives at the workspace root, not in this package; a build without
     // git (tarball, docker context) keeps the stamp "unknown". Paths are
     // package-relative (crates/cli), and a worktree reports its own git dir.

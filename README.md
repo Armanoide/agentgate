@@ -18,7 +18,7 @@ Prebuilt binaries (`agentgate`, `agentgate-signer`, `agentgate-mcp`) are attache
 curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version <tag>
 ```
 
-Installs all three under `~/.local/bin` (`/usr/local/bin` when root; `PREFIX` overrides; `--version` or `AGENTGATE_VERSION` selects the tag, default latest release). Release tags come from the root [`VERSION`](VERSION) file: bump the version by editing that one file. Or build from source:
+Installs all three under `~/.local/bin` (`/usr/local/bin` when root; `PREFIX` overrides; `--version` or `AGENTGATE_VERSION` selects the tag, default latest release). Release tags come from the root [`VERSION`](VERSION) file (must start with `v`, e.g. `v0.1.0`): bump the version by editing that one file. Or build from source:
 
 ```sh
 cargo build --release
