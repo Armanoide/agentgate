@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 gateway = { path = "../gateway" }
 client = { workspace = true }
+domain = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 libc = { workspace = true }
@@ -18,7 +19,6 @@ ssh-key = { workspace = true }
 rand_core = { workspace = true }
 
 [dev-dependencies]
-domain = { workspace = true }
 application = { workspace = true }
 stores = { path = "../stores" }
 memory = { workspace = true }

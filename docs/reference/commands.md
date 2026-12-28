@@ -48,6 +48,14 @@ Example: `agentgate deny a7f2-9c3d --reason "not today"`.
 
 POST `/api/decision`; journals the denial and closes the request. Same config, signing and operator token as approve. `--reason` is required (empty = exit 2). Output `denied: <motif>`. Exit 0 denied, 2 usage, 6 refused (including blank reason), 9 backend/connection failure.
 
+## `agentgate policy show --host <host> [--gateway <url>] [--gateway-ca <path>]`
+
+GET `/api/policy?host=<host>` with `X-Operator-Token` from `$AGENTGATE_OPERATOR_TOKEN_FILE`; prints the host's allowed operations, one per line. `--host` required (trimmed). Missing token/config/empty host: exit 2. Gateway refusal or connection failure: exit 9.
+
+## `agentgate policy apply --host <host> [--file <path>] [--gateway <url>] [--gateway-ca <path>]`
+
+Root only (non-root exit 2). Fetches the same policy, re-validates every line (`restart docker <name>` or `restart systemctl <unit>.service`), backs up an existing file to `/var/backups/agentgate/<name>.<ISO8601 UTC>`, then fsyncs a temp file and renames it over the target (default `/etc/agentgate/policy.conf`). Prints `wrote <path> (<n> operations)` and `backup <path>` when an old file existed. Exit 0 ok, 2 usage/root/token/config, 9 connection/write/invalid gateway operation.
+
 ## `agentgate identity <agent|host> <name> [--force]`
 
 Examples: `agentgate identity agent agent1`, `agentgate identity host host2`.
@@ -65,10 +73,10 @@ Config path is the first argument, else `$AGENTGATE_CONFIG`; neither prints usag
 | Variable | Used by | Purpose |
 |---|---|---|
 | `AGENTGATE_CONFIG` | `serve`, signer, client commands | Gateway/signer config path (signer has no default), or client config path (else `~/.config/agentgate/config.toml`, Windows `%APPDATA%\agentgate\config.toml`). |
-| `AGENTGATE_GATEWAY_URL` | `run`, `approve`, `deny`, `agentgate-mcp` | Gateway URL fallback. |
-| `AGENTGATE_AGENT_KEY` | same | Path to the agent's OpenSSH Ed25519 key. |
-| `AGENTGATE_GATEWAY_CA` | same | Gateway CA PEM; https:// only, ignored with a warning on http://. |
-| `AGENTGATE_OPERATOR_TOKEN_FILE` | `approve`, `deny`, `agentgate-mcp` | Operator token file sent as `X-Operator-Token` (trimmed); missing/unreadable/empty exit 2. |
+| `AGENTGATE_GATEWAY_URL` | `run`, `approve`, `deny`, `policy`, `agentgate-mcp` | Gateway URL fallback. |
+| `AGENTGATE_AGENT_KEY` | `run`, `approve`, `deny`, `agentgate-mcp` | Path to the agent's OpenSSH Ed25519 key. |
+| `AGENTGATE_GATEWAY_CA` | `run`, `approve`, `deny`, `policy`, `agentgate-mcp` | Gateway CA PEM; https:// only, ignored with a warning on http://. |
+| `AGENTGATE_OPERATOR_TOKEN_FILE` | `approve`, `deny`, `policy show`/`apply`, `agentgate-mcp` | Operator token file sent as `X-Operator-Token` (trimmed); missing/unreadable/empty exit 2. |
 | `USER` | `approve`, `deny`, `agentgate-mcp` | Advisory `decided_by`; missing or empty exits 2. |
 
 ## Exit codes

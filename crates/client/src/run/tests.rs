@@ -146,17 +146,23 @@ async fn wait_loop_propagates_poll_failure() {
     assert!(err.to_string().contains("gateway down"));
 }
 
-/// A raw-socket fake gateway: canned bodies in order, paths recorded —
-/// the whole run() flow incl. the second `/api/command` POST is real HTTP.
+/// A raw-socket fake gateway: canned bodies in order, paths and request headers
+/// recorded — the whole run() flow incl. the second `/api/command` POST is real HTTP.
 async fn fake_gateway(
     bodies: Vec<&'static str>,
-) -> (String, Arc<Mutex<Vec<String>>>, std::path::PathBuf) {
+) -> (
+    String,
+    Arc<Mutex<Vec<String>>>,
+    Arc<Mutex<Vec<String>>>,
+    std::path::PathBuf,
+) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let headers = Arc::new(Mutex::new(Vec::<String>::new()));
     let key_path = std::env::temp_dir().join(format!(
         "agentgate-test-live-key-{}-{}.pem",
         std::process::id(),
@@ -171,19 +177,23 @@ async fn fake_gateway(
     std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     let seen_task = seen.clone();
+    let headers_task = headers.clone();
     tokio::spawn(async move {
         let mut queue = std::collections::VecDeque::from(bodies);
         while let Ok((mut sock, _)) = listener.accept().await {
             let mut buf = [0u8; 4096];
             // shortcut: one 4 KiB read fits a signed body — read to EOF when bodies grow
             let _ = sock.read(&mut buf).await;
-            let head = String::from_utf8_lossy(&buf)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string();
+            let text = String::from_utf8_lossy(&buf);
+            let mut lines = text.lines();
+            let head = lines.next().unwrap_or("");
             let path = head.split_whitespace().nth(1).unwrap_or("?").to_string();
             seen_task.lock().unwrap().push(path);
+            let header_block = lines
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            headers_task.lock().unwrap().push(header_block);
             let body = queue
                 .pop_front()
                 .unwrap_or(r#"{"statut":"error","code_retour":9}"#);
@@ -195,12 +205,19 @@ async fn fake_gateway(
             let _ = sock.shutdown().await;
         }
     });
-    (format!("http://{addr}"), seen, key_path)
+    (format!("http://{addr}"), seen, headers, key_path)
+}
+
+fn sent_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then_some(value.trim())
+    })
 }
 
 #[tokio::test]
 async fn pending_then_granted_relaunches_command_and_executes() {
-    let (gateway, seen, key_path) = fake_gateway(vec![
+    let (gateway, seen, _, key_path) = fake_gateway(vec![
         r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#,
         r#"{"statut":"granted"}"#,
         r#"{"statut":"executed","sortie":"hello","code_retour":0}"#,
@@ -220,7 +237,7 @@ async fn pending_then_granted_relaunches_command_and_executes() {
 
 #[tokio::test]
 async fn pending_then_declined_exits_six() {
-    let (gateway, seen, key_path) = fake_gateway(vec![
+    let (gateway, seen, _, key_path) = fake_gateway(vec![
         r#"{"statut":"pending","code_retour":7,"id":"a7f2-9c3d"}"#,
         r#"{"statut":"declined"}"#,
     ])
@@ -236,7 +253,7 @@ async fn pending_then_declined_exits_six() {
 
 #[tokio::test]
 async fn pending_then_expired_exits_seven() {
-    let (gateway, seen, key_path) = fake_gateway(vec![
+    let (gateway, seen, _, key_path) = fake_gateway(vec![
         r#"{"statut":"pending","code_retour":7}"#,
         r#"{"statut":"expired"}"#,
     ])
@@ -251,7 +268,7 @@ async fn pending_then_expired_exits_seven() {
 
 #[tokio::test]
 async fn post_decision_signs_and_posts_the_callers_body_once() {
-    let (gateway, seen, key_path) =
+    let (gateway, seen, headers, key_path) =
         fake_gateway(vec![r#"{"statut":"granted","code_retour":0}"#]).await;
     let key = load_key(&key_path).expect("real key");
     let client = build_client(None).expect("http client");
@@ -271,12 +288,17 @@ async fn post_decision_signs_and_posts_the_callers_body_once() {
     assert_eq!(resp.statut, "granted");
     assert_eq!(resp.code_retour, 0);
     assert_eq!(*seen.lock().unwrap(), vec!["/api/decision"], "posted once");
+    let sent = headers.lock().unwrap();
+    assert_eq!(
+        sent_header(&sent[0], "X-Operator-Token"),
+        Some("test-operator-token")
+    );
     let _ = std::fs::remove_file(key_path);
 }
 
 #[tokio::test]
 async fn get_policy_parses_operations_and_sends_host_query() {
-    let (gateway, seen, key_path) = fake_gateway(vec![
+    let (gateway, seen, headers, key_path) = fake_gateway(vec![
         r#"{"host":"host1","operations":["restart docker nginx","restart systemctl cron.service"]}"#,
     ])
     .await;
@@ -290,12 +312,17 @@ async fn get_policy_parses_operations_and_sends_host_query() {
         ["restart docker nginx", "restart systemctl cron.service"]
     );
     assert_eq!(*seen.lock().unwrap(), vec!["/api/policy?host=host1"]);
+    let sent = headers.lock().unwrap();
+    assert_eq!(
+        sent_header(&sent[0], "X-Operator-Token"),
+        Some("test-operator-token")
+    );
     let _ = std::fs::remove_file(key_path);
 }
 
 #[tokio::test]
 async fn executed_response_is_untouched_by_the_wait() {
-    let (gateway, seen, key_path) = fake_gateway(vec![
+    let (gateway, seen, _, key_path) = fake_gateway(vec![
         r#"{"statut":"executed","sortie":"hello","code_retour":0}"#,
     ])
     .await;

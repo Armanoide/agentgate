@@ -148,6 +148,22 @@ async fn missing_token_file_fails_closed() {
 }
 
 #[tokio::test]
+async fn host_query_is_trimmed_before_lookup() {
+    let harness = harness();
+    let (status, _, bytes) = send(
+        &harness.state,
+        Method::GET,
+        "/api/policy?host=%20host1%20",
+        None,
+        &[("X-Operator-Token", TOKEN)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["host"], "host1");
+}
+
+#[tokio::test]
 async fn unknown_host_is_not_found() {
     let harness = harness();
     let (status, _, _) = send(

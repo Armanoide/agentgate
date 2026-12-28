@@ -2,7 +2,7 @@
 //! agent endpoints (its own namespace, its own statut vocabulary).
 
 use crate::api::shared::{
-    auth::{authenticate_operator, fresh_enough, OperatorRefusal},
+    auth::{authenticate_operator, fresh_enough},
     AppState,
 };
 use crate::auth::{authenticate, DECISION_NAMESPACE};
@@ -54,20 +54,8 @@ pub(crate) fn authenticate_decision_request(
         ));
     }
     if let Err(refusal) = authenticate_operator(state, headers) {
-        let reason = match refusal {
-            OperatorRefusal::NotConfigured => {
-                tracing::warn!("decision refused: operator authentication not configured");
-                "operator authentication not configured"
-            }
-            OperatorRefusal::Missing => {
-                tracing::warn!("decision refused: missing operator token header");
-                "operator token required"
-            }
-            OperatorRefusal::Mismatch => {
-                tracing::warn!("decision refused: operator token mismatch");
-                "operator token refused"
-            }
-        };
+        let reason = refusal.message();
+        tracing::warn!(reason, "decision refused");
         return Err(decision_response(
             "refused",
             Some(reason.into()),

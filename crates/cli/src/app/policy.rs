@@ -4,6 +4,8 @@
 use client::{
     build_client, drop_ca_for_http, get_policy, resolve_gateway_config, ClientError, PolicyResponse,
 };
+use domain::config::valid_operation;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -30,12 +32,25 @@ fn require_root(euid: u32) -> Result<(), String> {
     }
 }
 
-fn backup_path(path: &Path, backup_dir: &Path, now: chrono::DateTime<chrono::Utc>) -> PathBuf {
-    let name = path
-        .file_name()
+fn policy_file_name(path: &Path) -> &str {
+    path.file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("policy.conf");
-    backup_dir.join(format!("{name}.{}", now.format("%Y-%m-%dT%H:%M:%SZ")))
+        .unwrap_or("policy.conf")
+}
+
+fn backup_path(path: &Path, backup_dir: &Path, now: chrono::DateTime<chrono::Utc>) -> PathBuf {
+    let name = policy_file_name(path);
+    // Nanosecond stamp: two applies in the same second must not overwrite one backup.
+    backup_dir.join(format!("{name}.{}", now.format("%Y-%m-%dT%H:%M:%S%.9fZ")))
+}
+
+fn validate_operations(operations: &[String]) -> Result<(), String> {
+    match operations.iter().find(|line| !valid_operation(line)) {
+        Some(invalid) => Err(format!(
+            "gateway returned invalid operation line: {invalid}"
+        )),
+        None => Ok(()),
+    }
 }
 
 fn write_policy(path: &Path, content: &str, backup_dir: &Path) -> Result<Option<PathBuf>, String> {
@@ -64,12 +79,13 @@ fn write_policy(path: &Path, content: &str, backup_dir: &Path) -> Result<Option<
     } else {
         None
     };
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("policy.conf");
+    let name = policy_file_name(path);
     let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-    if let Err(e) = std::fs::write(&tmp, content) {
+    let written = std::fs::File::create(&tmp).and_then(|mut file| {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()
+    });
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("cannot write {}: {e}", tmp.display()));
     }
@@ -85,7 +101,8 @@ async fn fetch(
     gateway: Option<String>,
     gateway_ca: Option<String>,
 ) -> Result<PolicyResponse, ExitCode> {
-    if host.trim().is_empty() {
+    let host = host.trim();
+    if host.is_empty() {
         eprintln!("missing host — pass --host <host>");
         return Err(ExitCode::from(2));
     }
@@ -147,6 +164,10 @@ pub async fn apply(
         Ok(policy) => policy,
         Err(code) => return code,
     };
+    if let Err(message) = validate_operations(&policy.operations) {
+        eprintln!("{message}");
+        return ExitCode::from(9);
+    }
     let path = Path::new(&file);
     let content = format_policy(&policy.operations);
     match write_policy(path, &content, Path::new(BACKUP_DIR)) {
@@ -195,8 +216,30 @@ mod tests {
                 Path::new("/var/backups/agentgate"),
                 now
             ),
-            PathBuf::from("/var/backups/agentgate/policy.conf.2026-12-28T09:30:45Z")
+            PathBuf::from("/var/backups/agentgate/policy.conf.2026-12-28T09:30:45.000000000Z")
         );
+    }
+
+    #[test]
+    fn backup_paths_within_the_same_second_differ() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-28T09:30:45Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let next = now + chrono::Duration::nanoseconds(1);
+        let path = Path::new("/etc/agentgate/policy.conf");
+        let dir = Path::new("/var/backups/agentgate");
+        assert_ne!(backup_path(path, dir, now), backup_path(path, dir, next));
+    }
+
+    #[test]
+    fn validate_operations_accepts_dispatcher_lines_and_refuses_others() {
+        assert!(validate_operations(&[
+            "restart docker nginx".into(),
+            "restart systemctl cron.service".into()
+        ])
+        .is_ok());
+        let err = validate_operations(&["rm -rf /".into()]).unwrap_err();
+        assert!(err.contains("invalid operation"), "{err}");
     }
 
     #[test]

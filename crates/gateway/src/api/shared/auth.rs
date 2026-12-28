@@ -96,6 +96,16 @@ pub(crate) enum OperatorRefusal {
     Mismatch,
 }
 
+impl OperatorRefusal {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "operator authentication not configured",
+            Self::Missing => "operator token required",
+            Self::Mismatch => "operator token refused",
+        }
+    }
+}
+
 /// Operator token gate shared by `/api/decision` and `/api/policy`: file read per
 /// request, trimmed, non-empty, constant-time compare against `X-Operator-Token`.
 pub(crate) fn authenticate_operator(

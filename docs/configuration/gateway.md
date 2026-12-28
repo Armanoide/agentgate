@@ -22,9 +22,9 @@ Reference for the file read by `agentgate serve`. Example: [`config/gateway.exam
 - `bao_ssh_sign_role` — default `"ai-agent-role"`; role on `/v1/ssh/sign/<role>`.
 - `bao_client_cert`, `bao_client_key`, `bao_ca_cert` — paths, not secrets; mandatory for `openbao`. `bao_ca_cert` is the only trust anchor (system roots disabled).
 
-## Operator authentication (`/api/decision`)
+## Operator authentication (`/api/decision`, `/api/policy`)
 
-- `operator_token_file` — path to the token expected in `X-Operator-Token`. Absent, unreadable or empty refuses every decision.
+- `operator_token_file` — path to the token expected in `X-Operator-Token`. Absent, unreadable or empty refuses every decision and policy request.
 - `operator_name` — default `"operator"`; journaled as `decided_by`, overriding the signed body.
 
 Console `/api/console/decide` is session-authenticated and journals the session username. CLI `approve`/`deny` and `agentgate-mcp` read the token from `$AGENTGATE_OPERATOR_TOKEN_FILE`.
@@ -42,6 +42,7 @@ Policy, agents, hosts and blacklist are read-only in the console — edit this f
 - `public_key` — required; OpenSSH Ed25519 public key. An unparsable key fails the boot.
 - `allowed_hosts` — default `[]`; exact match on `host` (`host1` or `host1:2222`).
 - `allowed_families` — default `[]`; enforced when `enforce_allowed_families = true`.
+- `allowed_operations` — default `[]`; target dispatcher lines (`restart docker <name>` or `restart systemctl <unit>.service`), validated at boot. `GET /api/policy?host=<host>` returns the sorted union for that host; `agentgate policy apply` writes it to `/etc/agentgate/policy.conf`.
 
 An empty matrix is valid (nothing authorized). Revocation = remove the entry and restart.
 

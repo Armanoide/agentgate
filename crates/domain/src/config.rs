@@ -261,7 +261,7 @@ impl GatewayConfig {
 }
 
 /// Strict dispatcher line: `restart docker <name>` or `restart systemctl <unit>.service`.
-fn valid_operation(line: &str) -> bool {
+pub fn valid_operation(line: &str) -> bool {
     let allowed_name = |name: &str| {
         let mut chars = name.chars();
         matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric())
