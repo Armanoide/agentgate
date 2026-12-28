@@ -36,7 +36,7 @@ Get a gateway, a signer and one agent command running end to end.
      --agent-key /home/agent1/identity_ed25519 \
      --gateway-ca /etc/agentgate/gateway-ca.pem
    ```
-   `--user` selects the target user (default `agent`). Each value resolves flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`gateway_url`, `agent_key`, optional `gateway_ca`). Client config path: `--config` (on `approve`/`deny`), `$AGENTGATE_CONFIG`, or `~/.config/agentgate/config.toml` (Windows `%APPDATA%\agentgate\config.toml`). `--gateway-ca` applies to https:// only. The agent key must be owner-only (`chmod 600`) Ed25519.
+   `--user` selects the target user (default `agent`). Each value resolves flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`gateway_url`, `agent_key`, optional `gateway_ca`). Client config path: `--config` (on `approve`/`deny`), `$AGENTGATE_CONFIG`, or `~/.config/agentgate/config.toml`. `--gateway-ca` applies to https:// only. The agent key must be owner-only (`chmod 600`) Ed25519.
 
 6. **Approve or deny** — an LReview/LDanger command without a grant returns `pending`; the client prints `[waiting approval a7f2-9c3d]` and polls `/api/status`. From any terminal that can reach the gateway:
    ```sh

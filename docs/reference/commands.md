@@ -30,7 +30,7 @@ agentgate run "df -h" host1 \
   --gateway-ca /etc/agentgate/gateway-ca.pem
 ```
 
-`--user` defaults to `agent`. Resolution per value: flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`gateway_url`, `agent_key`, `gateway_ca`; `--config` → `$AGENTGATE_CONFIG` → `~/.config/agentgate/config.toml`, Windows `%APPDATA%\agentgate\config.toml`). Missing URL or key: exit 2. Key must be owner-only Ed25519. `gateway_ca` applies to https:// only.
+`--user` defaults to `agent`. Resolution per value: flag > env (`$AGENTGATE_GATEWAY_URL`, `$AGENTGATE_AGENT_KEY`, `$AGENTGATE_GATEWAY_CA`) > client config file (`gateway_url`, `agent_key`, `gateway_ca`; `--config` → `$AGENTGATE_CONFIG` → `~/.config/agentgate/config.toml`). Missing URL or key: exit 2. Key must be owner-only Ed25519. `gateway_ca` applies to https:// only.
 
 LReview/LDanger without a grant: `[waiting approval a7f2-9c3d]` (4+4 hex), then polls `/api/status` every 750 ms. `granted` → re-submit and execute (exit code = target's); `declined` → `[approval declined]`, exit 6; `expired` → `[approval request expired]`, exit 7.
 
@@ -68,7 +68,7 @@ Root only (non-root exit 2). Installs the embedded templates from `prod/target/`
 
 Examples: `agentgate identity agent agent1`, `agentgate identity host host2`.
 
-`identity agent <name>` generates an Ed25519 key and writes `~/.config/agentgate/keys/<name>` (`0600`; Windows `%APPDATA%\agentgate\keys\`) plus `<name>.pub` (`0644`), printing the key path and `[[agents]]` snippet. Existing key refused (exit 2); `--force` rewrites it and warns registration is stale. `identity host <host>` prints `ssh-keyscan` steps and the `[[hosts]]` snippet — no generation, no probe. Nothing is auto-registered. Exit 0 ok, 2 usage, 9 I/O failure.
+`identity agent <name>` generates an Ed25519 key and writes `~/.config/agentgate/keys/<name>` (`0600`) plus `<name>.pub` (`0644`), printing the key path and `[[agents]]` snippet. Existing key refused (exit 2); `--force` rewrites it and warns registration is stale. `identity host <host>` prints `ssh-keyscan` steps and the `[[hosts]]` snippet — no generation, no probe. Nothing is auto-registered. Exit 0 ok, 2 usage, 9 I/O failure.
 
 ## `agentgate-signer`
 
@@ -80,7 +80,7 @@ Config path is the first argument, else `$AGENTGATE_CONFIG`; neither prints usag
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `AGENTGATE_CONFIG` | `serve`, signer, client commands | Gateway/signer config path (signer has no default), or client config path (else `~/.config/agentgate/config.toml`, Windows `%APPDATA%\agentgate\config.toml`). |
+| `AGENTGATE_CONFIG` | `serve`, signer, client commands | Gateway/signer config path (signer has no default), or client config path (else `~/.config/agentgate/config.toml`). |
 | `AGENTGATE_GATEWAY_URL` | `run`, `approve`, `deny`, `policy`, `agentgate-mcp` | Gateway URL fallback. |
 | `AGENTGATE_AGENT_KEY` | `run`, `approve`, `deny`, `agentgate-mcp` | Path to the agent's OpenSSH Ed25519 key. |
 | `AGENTGATE_GATEWAY_CA` | `run`, `approve`, `deny`, `policy`, `agentgate-mcp` | Gateway CA PEM; https:// only, ignored with a warning on http://. |

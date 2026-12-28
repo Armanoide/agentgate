@@ -7,7 +7,7 @@
 #
 # Installs into $PREFIX/bin (default: /usr/local when root, else ~/.local).
 # --version or AGENTGATE_VERSION selects the release tag; default is the latest
-# GitHub release. Supports linux/darwin on x86_64/aarch64; verifies SHA256SUMS.
+# GitHub release. Linux/macOS (x86_64, aarch64) only for now; verifies SHA256SUMS.
 set -eu
 
 usage() {
