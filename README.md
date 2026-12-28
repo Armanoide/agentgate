@@ -12,13 +12,21 @@ Alpha — not production-ready. Gateway, signer, client, terminal approve/deny, 
 
 ## Quick start
 
+Prebuilt binaries (`agentgate`, `agentgate-signer`, `agentgate-mcp`) are attached to each [GitHub release](https://github.com/Armanoide/agentgate/releases) for Linux/macOS (x86_64, aarch64) and Windows, with `SHA256SUMS`:
+
+```sh
+curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version v0.1.0-alpha.9
+```
+
+Installs all three under `~/.local/bin` (`/usr/local/bin` when root; `PREFIX` overrides; `--version` or `AGENTGATE_VERSION` selects the tag, default latest release). Or build from source:
+
 ```sh
 cargo build --release
 ```
 
-Produces `agentgate` (gateway daemon, client, approve/deny), `agentgate-signer` and `agentgate-mcp`. Docker image: `armanoide/agentgate:latest` (gateway binaries, linux/amd64 + linux/arm64).
+Produces `agentgate` (gateway daemon, client, approve/deny), `agentgate-signer` and `agentgate-mcp`. Docker image for containers: `armanoide/agentgate:latest` (gateway binaries, linux/amd64 + linux/arm64).
 
-Install the MCP server: `curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh` (`AGENTGATE_TAG` overrides the auto-detected latest `v0.1.0-alpha.*` tag; `./install-mcp.sh` from a checkout).
+Install the MCP server: `curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh` (downloads the prebuilt `agentgate-mcp` asset into `~/.local/bin`; `AGENTGATE_TAG` overrides the latest release tag; `./install-mcp.sh` from a checkout).
 
 Web console build: `cd web && npm ci && npm run build` → `web/dist`, served from `/srv/agentgate/console`.
 

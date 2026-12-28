@@ -50,7 +50,7 @@ Get a gateway, a signer and one agent command running end to end.
    curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh
    # from a checkout: ./install-mcp.sh
    ```
-   Installs to `~/.cargo/bin/agentgate-mcp` from the latest `v0.1.0-alpha.*` tag (`AGENTGATE_TAG` overrides). The server exposes one tool, `run(command, host, user)`; LReview/LDanger opens a native approval form in the session that the agent never sees or answers. Host-local client config (`~/.config/agentgate/config.toml`) carries `gateway_url`, `agent_key`, optional `gateway_ca`; opencode config:
+   Installs to `~/.local/bin/agentgate-mcp` from the latest GitHub release (`AGENTGATE_TAG` overrides; downloads the prebuilt asset, no Rust needed). The server exposes one tool, `run(command, host, user)`; LReview/LDanger opens a native approval form in the session that the agent never sees or answers. Host-local client config (`~/.config/agentgate/config.toml`) carries `gateway_url`, `agent_key`, optional `gateway_ca`; opencode config:
    ```jsonc
    {"mcp":{"agentgate":{"type":"local","command":["agentgate-mcp"],"environment":{"USER":"<operator>","AGENTGATE_OPERATOR_TOKEN_FILE":"<path/to/operator.token>"}}}}
    ```
