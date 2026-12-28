@@ -45,17 +45,13 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-            archive: tar.gz
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
-            archive: tar.gz
-          # macos-13 (x86_64): macos-14 arm64 runner is unsupported for this public repo.
+          # macos-15-intel (x86_64): arm64 runner is unsupported for this public repo, so aarch64 cross-compiles from Intel.
           - target: x86_64-apple-darwin
-            os: macos-13
-            archive: tar.gz
+            os: macos-15-intel
           - target: aarch64-apple-darwin
-            os: macos-13
-            archive: tar.gz
+            os: macos-15-intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -77,7 +73,6 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-          CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: clang
         run: cargo build --release --locked --target ${{ matrix.target }} --bin agentgate --bin agentgate-signer --bin agentgate-mcp
 
       - name: Package
@@ -94,7 +89,7 @@ jobs:
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "agentgate-${GITHUB_REF_NAME}-${{ matrix.target }}.${{ matrix.archive }}" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "agentgate-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" --clobber
 
   checksums:
     needs: build-assets

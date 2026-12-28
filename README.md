@@ -12,7 +12,7 @@ Alpha — not production-ready. Gateway, signer, client, terminal approve/deny, 
 
 ## Quick start
 
-Prebuilt binaries (`agentgate`, `agentgate-signer`, `agentgate-mcp`) are attached to each [GitHub release](https://github.com/Armanoide/agentgate/releases) for Linux/macOS (x86_64, aarch64) only for now, with `SHA256SUMS`:
+Prebuilt binaries (`agentgate`, `agentgate-signer`, `agentgate-mcp`) are attached to each [GitHub release](https://github.com/Armanoide/agentgate/releases) for Linux/macOS (x86_64, aarch64), with `SHA256SUMS`:
 
 ```sh
 curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install.sh | sh -s -- --version <tag>

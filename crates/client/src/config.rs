@@ -70,8 +70,8 @@ pub fn now_ts() -> u64 {
         .unwrap_or(0)
 }
 
-/// The config file's default location — XDG-ish on unix, %APPDATA% on
-/// Windows. Pure so the fallback chain is testable without process env.
+/// The config file's default location — XDG-ish on unix. Pure so the
+/// fallback chain is testable without process env.
 fn config_path_from(flag: Option<&str>, env: Option<&str>, home_base: PathBuf) -> PathBuf {
     nonempty(flag.map(str::to_string))
         .or_else(|| nonempty(env.map(str::to_string)))
@@ -80,9 +80,6 @@ fn config_path_from(flag: Option<&str>, env: Option<&str>, home_base: PathBuf) -
 }
 
 pub fn default_home_base() -> PathBuf {
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
     let base = nonempty(std::env::var("XDG_CONFIG_HOME").ok())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));

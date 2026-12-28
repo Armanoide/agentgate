@@ -3,7 +3,7 @@
 #   ./install-mcp.sh
 #   curl -sL https://raw.githubusercontent.com/Armanoide/agentgate/main/install-mcp.sh | sh
 # Installs to ~/.local/bin/agentgate-mcp. AGENTGATE_TAG overrides the tag
-# (default: latest GitHub release). Linux/macOS (x86_64, aarch64) only for now.
+# (default: latest GitHub release). Linux/macOS (x86_64, aarch64).
 # Verifies SHA256SUMS before install.
 set -eu
 
