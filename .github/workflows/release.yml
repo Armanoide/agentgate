@@ -100,7 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          gh release download "$GITHUB_REF_NAME" --pattern 'agentgate-*' --dir dist
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'agentgate-*' --dir dist
 
       - name: Compute SHA256SUMS
         run: cd dist && sha256sum agentgate-* > SHA256SUMS
@@ -108,7 +108,7 @@ jobs:
       - name: Upload SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --clobber
+        run: gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
     needs: create-release
